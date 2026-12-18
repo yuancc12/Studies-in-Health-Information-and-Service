@@ -1,0 +1,14 @@
+services:
+  healthagent:
+    build: .
+    image: healthagent:local
+    container_name: healthagent
+    ports:
+      - "8501:8501"
+    environment:
+      # Pass OPENAI_API_KEY from host .env (or shell) into the container.
+      # Do NOT bake the key into the image.
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    # Chromium benefits from larger shared memory than Docker's 64MB default.
+    shm_size: "1gb"
+    restart: unless-stopped

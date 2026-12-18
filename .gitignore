@@ -1,0 +1,28 @@
+# ─── secrets ───────────────────────────────────────────
+.env
+.env.local
+*.key
+
+# ─── python ────────────────────────────────────────────
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+*.egg-info/
+
+# ─── streamlit / runtime output ───────────────────────
+screenshots/
+.streamlit/secrets.toml
+
+# ─── claude code local config ─────────────────────────
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+
+# ─── OS ────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
