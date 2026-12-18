@@ -5,3 +5,15 @@ openai>=1.50.0
 nest-asyncio>=1.6.0
 pillow>=10.0.0
 python-dotenv>=1.0.0
+
+# ─── DB (SQL Server via SQLAlchemy + pyodbc) ─────────────────
+sqlalchemy>=2.0.0
+pyodbc>=5.0.0
+
+# ─── LINE webhook (FastAPI + official SDK) ───────────────────
+fastapi>=0.100.0
+uvicorn>=0.30.0
+line-bot-sdk>=3.0.0
+
+# ─── LINE push helper deps ───────────────────────────────────
+requests>=2.31.0

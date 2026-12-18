@@ -17,6 +17,13 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from agent_activity import render_agent_activity_page  # noqa: E402
+from alert_ui import count_new_alerts, render_alert_page  # noqa: E402
+from chat_ui import render_chat_page  # noqa: E402
+from patient_ui import render_patient_page  # noqa: E402
+from shift_brief import render_brief_page  # noqa: E402
+from staff_chat import render_staff_chat_page  # noqa: E402
+
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # ── page config ──────────────────────────────────────────────────────────────
@@ -975,6 +982,25 @@ with st.sidebar:
     st.markdown("## 🩺 HealthAgent")
     st.caption("健康管理 AI 研究助手")
     st.markdown("---")
+    _new_alerts = count_new_alerts()
+    alert_label = f"🚨 預警通知 ({_new_alerts})" if _new_alerts else "🚨 預警通知"
+    page = st.radio(
+        "頁面",
+        options=[
+            "🔍 研究查詢",
+            "👤 病患管理",
+            "💬 聊天記錄",
+            alert_label,
+            "🧠 Agent 活動",
+            "🤖 值班助手",
+            "📊 交班簡報",
+        ],
+        index=0,
+        label_visibility="collapsed",
+    )
+    if _new_alerts:
+        st.error(f"⚠️ 有 {_new_alerts} 筆待處理預警")
+    st.markdown("---")
     st.markdown("### ⚙️ 系統設定")
     MODEL_OPTIONS = [
         "gpt-6.3-astra-healthcare",
@@ -1038,6 +1064,31 @@ with st.sidebar:
     else:
         st.error("⚠️ OPENAI_API_KEY 未設定")
 
+
+# ── page router ───────────────────────────────────────────────────────────────
+if page == "👤 病患管理":
+    render_patient_page()
+    st.stop()
+
+if page == "💬 聊天記錄":
+    render_chat_page()
+    st.stop()
+
+if page.startswith("🚨"):
+    render_alert_page()
+    st.stop()
+
+if page == "🧠 Agent 活動":
+    render_agent_activity_page()
+    st.stop()
+
+if page == "🤖 值班助手":
+    render_staff_chat_page()
+    st.stop()
+
+if page == "📊 交班簡報":
+    render_brief_page()
+    st.stop()
 
 # ── hero ──────────────────────────────────────────────────────────────────────
 st.markdown("""

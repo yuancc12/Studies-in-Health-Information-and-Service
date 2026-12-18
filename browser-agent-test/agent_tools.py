@@ -1,0 +1,608 @@
+"""Tools the staff-facing AI Agent can call.
+
+Split into three layers:
+  1. Pure Python functions that read/write DB and LINE.
+  2. OpenAI function-calling JSON schemas describing each tool.
+  3. `dispatch(name, args)` — single entry point the agent loop calls.
+
+Convention for destructive actions:
+  - `ack_alert`, `create_reminder` run immediately (low external blast radius).
+  - `propose_line_push` does NOT send. It returns a proposal_id; UI surfaces
+    a "確認送出" button so the human is the one who pushes to the patient.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import uuid
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import or_
+
+from db import (
+    Alert,
+    Conversation,
+    LineBinding,
+    Message,
+    Patient,
+    Reminder,
+    audit,
+    session_scope,
+)
+
+log = logging.getLogger("agent_tools")
+
+LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip()
+
+
+# ─── LINE push (lazy) ───────────────────────────────────────────────────────
+def _line_push(line_user_id: str, text: str) -> tuple[bool, str]:
+    """Push one text message to a LINE user. Returns (ok, detail)."""
+    if not LINE_CHANNEL_ACCESS_TOKEN:
+        return False, "LINE_CHANNEL_ACCESS_TOKEN 未設定"
+    try:
+        from linebot.v3.messaging import (
+            ApiClient,
+            Configuration,
+            MessagingApi,
+            PushMessageRequest,
+            TextMessage,
+        )
+        cfg = Configuration(access_token=LINE_CHANNEL_ACCESS_TOKEN)
+        with ApiClient(cfg) as client:
+            api = MessagingApi(client)
+            api.push_message(
+                PushMessageRequest(
+                    to=line_user_id,
+                    messages=[TextMessage(text=text[:4900])],
+                )
+            )
+        return True, "sent"
+    except Exception as e:
+        log.exception("LINE push failed")
+        return False, f"{type(e).__name__}: {e}"
+
+
+# ─── READ tools ─────────────────────────────────────────────────────────────
+def search_patients(query: str, limit: int = 10) -> list[dict]:
+    """Search by patient_no or name substring. Returns summaries."""
+    q = (query or "").strip()
+    with session_scope() as s:
+        qs = s.query(Patient)
+        if q:
+            qs = qs.filter(or_(
+                Patient.patient_no.ilike(f"%{q}%"),
+                Patient.name.ilike(f"%{q}%"),
+            ))
+        rows = qs.order_by(Patient.patient_id).limit(limit).all()
+        out = []
+        for p in rows:
+            bound = s.query(LineBinding).filter(
+                LineBinding.patient_id == p.patient_id,
+            ).first() is not None
+            out.append({
+                "patient_id": p.patient_id,
+                "patient_no": p.patient_no,
+                "name": p.name,
+                "dob": p.dob.isoformat() if p.dob else None,
+                "is_active": bool(p.is_active),
+                "line_bound": bound,
+            })
+        return out
+
+
+def get_patient_summary(patient_id: int) -> dict:
+    """Patient card: profile + LINE binding + alert counts + last message ts."""
+    with session_scope() as s:
+        p = s.get(Patient, patient_id)
+        if not p:
+            return {"error": f"patient {patient_id} not found"}
+        binding = s.query(LineBinding).filter(
+            LineBinding.patient_id == patient_id,
+        ).first()
+        alert_new = s.query(Alert).filter(
+            Alert.patient_id == patient_id, Alert.status == "new",
+        ).count()
+        alert_total = s.query(Alert).filter(Alert.patient_id == patient_id).count()
+        last_msg = (
+            s.query(Message)
+            .join(Conversation, Conversation.conversation_id == Message.conversation_id)
+            .filter(Conversation.patient_id == patient_id)
+            .order_by(Message.message_id.desc())
+            .first()
+        )
+        reminder_active = s.query(Reminder).filter(
+            Reminder.patient_id == patient_id, Reminder.active == True,  # noqa: E712
+        ).count()
+        return {
+            "patient_id": p.patient_id,
+            "patient_no": p.patient_no,
+            "name": p.name,
+            "dob": p.dob.isoformat() if p.dob else None,
+            "phone": p.phone,
+            "is_active": bool(p.is_active),
+            "line_bound": binding is not None,
+            "line_display_name": binding.display_name if binding else None,
+            "bound_at": binding.bound_at.isoformat() if binding and binding.bound_at else None,
+            "alerts_new": alert_new,
+            "alerts_total": alert_total,
+            "reminders_active": reminder_active,
+            "last_message_at": last_msg.created_at.isoformat() if last_msg else None,
+        }
+
+
+def get_recent_messages(patient_id: int, limit: int = 20) -> list[dict]:
+    """Last N messages for a patient, chronological."""
+    with session_scope() as s:
+        rows = (
+            s.query(Message)
+            .join(Conversation, Conversation.conversation_id == Message.conversation_id)
+            .filter(Conversation.patient_id == patient_id)
+            .order_by(Message.message_id.desc())
+            .limit(max(1, min(limit, 100)))
+            .all()
+        )
+    rows = list(reversed(rows))
+    return [
+        {
+            "role": m.role,
+            "content": m.content,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+            "model": m.model,
+        }
+        for m in rows
+    ]
+
+
+def list_alerts(
+    status: str | None = "new",
+    severity: str | None = None,
+    patient_id: int | None = None,
+    limit: int = 20,
+) -> list[dict]:
+    """Query alerts with filters."""
+    with session_scope() as s:
+        q = s.query(Alert, Patient).join(Patient, Alert.patient_id == Patient.patient_id)
+        if status and status != "all":
+            q = q.filter(Alert.status == status)
+        if severity and severity != "all":
+            q = q.filter(Alert.severity == severity)
+        if patient_id:
+            q = q.filter(Alert.patient_id == patient_id)
+        q = q.order_by(Alert.created_at.desc()).limit(max(1, min(limit, 100)))
+        return [
+            {
+                "alert_id": a.alert_id,
+                "patient_id": a.patient_id,
+                "patient_no": p.patient_no,
+                "patient_name": p.name,
+                "severity": a.severity,
+                "category": a.category,
+                "summary": a.summary,
+                "rationale": a.rationale,
+                "user_text": a.user_text,
+                "status": a.status,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+            for a, p in q.all()
+        ]
+
+
+def get_alert_detail(alert_id: int) -> dict:
+    """Full alert record + linked message if any."""
+    with session_scope() as s:
+        a = s.get(Alert, alert_id)
+        if not a:
+            return {"error": f"alert {alert_id} not found"}
+        p = s.get(Patient, a.patient_id)
+        linked_msg = s.get(Message, a.message_id) if a.message_id else None
+        return {
+            "alert_id": a.alert_id,
+            "patient_id": a.patient_id,
+            "patient_name": p.name if p else None,
+            "patient_no": p.patient_no if p else None,
+            "severity": a.severity,
+            "category": a.category,
+            "summary": a.summary,
+            "rationale": a.rationale,
+            "user_text": a.user_text,
+            "status": a.status,
+            "acked_by": a.acked_by,
+            "acked_at": a.acked_at.isoformat() if a.acked_at else None,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+            "linked_message": {
+                "role": linked_msg.role,
+                "content": linked_msg.content,
+                "created_at": linked_msg.created_at.isoformat() if linked_msg.created_at else None,
+            } if linked_msg else None,
+        }
+
+
+# ─── WRITE tools (direct) ───────────────────────────────────────────────────
+def ack_alert(alert_id: int, notes: str = "", actor: str = "staff_agent") -> dict:
+    """Mark alert as handled. `notes` optional — appended to audit payload."""
+    try:
+        with session_scope() as s:
+            a = s.get(Alert, alert_id)
+            if not a:
+                return {"ok": False, "error": f"alert {alert_id} not found"}
+            if a.status != "new":
+                return {"ok": False, "error": f"alert already {a.status}"}
+            a.status = "acked"
+            a.acked_by = actor
+            a.acked_at = datetime.now()
+        audit(
+            "alert_acked",
+            patient_id=None,
+            actor=actor,
+            payload=f"alert_id={alert_id}; notes={notes[:400]}",
+        )
+        return {"ok": True, "alert_id": alert_id, "new_status": "acked"}
+    except Exception as e:
+        log.exception("ack_alert failed")
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def create_reminder(
+    patient_id: int,
+    reminder_type: str,
+    title: str,
+    scheduled_at: str,
+    body: str | None = None,
+    repeat_rule: str | None = None,
+    actor: str = "staff_agent",
+) -> dict:
+    """Create reminder. `scheduled_at` is ISO datetime string."""
+    try:
+        when = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+        when = when.replace(tzinfo=None)  # store naive local
+    except Exception as e:
+        return {"ok": False, "error": f"invalid scheduled_at: {e}"}
+
+    rt = reminder_type.strip().lower()
+    if rt not in ("med", "appointment", "checkup", "custom"):
+        return {"ok": False, "error": f"reminder_type must be one of med/appointment/checkup/custom (got {rt!r})"}
+
+    try:
+        with session_scope() as s:
+            p = s.get(Patient, patient_id)
+            if not p:
+                return {"ok": False, "error": f"patient {patient_id} not found"}
+            r = Reminder(
+                patient_id=patient_id,
+                reminder_type=rt,
+                title=title[:200],
+                body=body,
+                scheduled_at=when,
+                next_fire_at=when,
+                repeat_rule=repeat_rule,
+                active=True,
+            )
+            s.add(r)
+            s.flush()
+            rid = r.reminder_id
+        audit(
+            "reminder_create",
+            patient_id=patient_id,
+            actor=actor,
+            payload=f"type={rt}; title={title[:100]}; at={when.isoformat()}",
+        )
+        return {"ok": True, "reminder_id": rid, "scheduled_at": when.isoformat()}
+    except Exception as e:
+        log.exception("create_reminder failed")
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+# ─── PROPOSAL tools (require human confirm) ─────────────────────────────────
+def propose_line_push(patient_id: int, text: str, reason: str = "") -> dict:
+    """Draft a LINE push to the patient. Does NOT send.
+
+    Returns a proposal_id — UI must surface a 「確認送出」 button that calls
+    `confirm_line_push(proposal_id)` to actually dispatch.
+    """
+    with session_scope() as s:
+        p = s.get(Patient, patient_id)
+        if not p:
+            return {"ok": False, "error": f"patient {patient_id} not found"}
+        b = s.query(LineBinding).filter(LineBinding.patient_id == patient_id).first()
+        if not b:
+            return {"ok": False, "error": f"patient {p.name} 尚未綁定 LINE，無法送出"}
+
+        proposal = {
+            "proposal_id": f"push_{uuid.uuid4().hex[:12]}",
+            "patient_id": patient_id,
+            "patient_name": p.name,
+            "patient_no": p.patient_no,
+            "line_user_id": b.line_user_id,
+            "text": text[:4900],
+            "reason": reason,
+            "created_at": datetime.now().isoformat(),
+        }
+    # Caller (staff_chat) stashes the proposal into st.session_state so the UI
+    # can render a confirm button. Tool just returns the dict.
+    return {"ok": True, "proposal": proposal, "status": "awaiting_staff_confirm"}
+
+
+def confirm_line_push(proposal: dict, actor: str = "staff_agent") -> dict:
+    """Actually dispatch a previously-proposed LINE push. Called by UI, not by AI."""
+    pid = proposal.get("patient_id")
+    text = proposal.get("text") or ""
+    line_user_id = proposal.get("line_user_id") or ""
+    if not (pid and text and line_user_id):
+        return {"ok": False, "error": "proposal missing required fields"}
+
+    ok, detail = _line_push(line_user_id, text)
+    audit(
+        "staff_line_push" if ok else "staff_line_push_fail",
+        patient_id=pid,
+        actor=actor,
+        payload=f"text={text[:300]}; detail={detail}",
+    )
+    if not ok:
+        return {"ok": False, "error": detail}
+
+    # Also save the pushed message to Conversation history so chat_ui reflects
+    # the staff-initiated outbound.
+    try:
+        with session_scope() as s:
+            conv = (
+                s.query(Conversation)
+                .filter(Conversation.patient_id == pid)
+                .order_by(Conversation.conversation_id.desc())
+                .first()
+            )
+            if not conv:
+                conv = Conversation(patient_id=pid, title="Staff push")
+                s.add(conv)
+                s.flush()
+            s.add(Message(
+                conversation_id=conv.conversation_id,
+                role="assistant",
+                content=f"[值班人員] {text}",
+                model=None,
+            ))
+            conv.last_active_at = datetime.now()
+    except Exception:
+        log.exception("failed to log staff push to Message table")
+
+    return {"ok": True, "detail": detail}
+
+
+# ─── OpenAI function-calling schemas ────────────────────────────────────────
+TOOLS_SCHEMA: list[dict] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_patients",
+            "description": "搜尋病患。依病號或姓名部分比對。回傳最多 N 筆病患摘要（含 LINE 綁定狀態）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "病號或姓名（可模糊）。空字串則列出全部。"},
+                    "limit": {"type": "integer", "default": 10},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_patient_summary",
+            "description": "取得單一病患的完整摘要：基本資料、LINE 綁定狀態、未處理預警數、提醒數、最後訊息時間。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer"},
+                },
+                "required": ["patient_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_recent_messages",
+            "description": "取得病患最近 N 筆 LINE 對話訊息（含 user / assistant / system），依時間順序。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer"},
+                    "limit": {"type": "integer", "default": 20},
+                },
+                "required": ["patient_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_alerts",
+            "description": "查詢預警。可依狀態、嚴重度、病患過濾。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": ["new", "acked", "dismissed", "all"], "default": "new"},
+                    "severity": {"type": "string", "enum": ["urgent", "warning", "info", "all"], "default": "all"},
+                    "patient_id": {"type": "integer", "description": "可選，只查特定病患"},
+                    "limit": {"type": "integer", "default": 20},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_alert_detail",
+            "description": "取得單一預警的完整內容（含 AI 評估理由、病患原話、被鎖定的訊息）。",
+            "parameters": {
+                "type": "object",
+                "properties": {"alert_id": {"type": "integer"}},
+                "required": ["alert_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ack_alert",
+            "description": "把預警標記為已處理。請在確認你已經給出處置建議、或值班人員已表示會處理後再呼叫。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "alert_id": {"type": "integer"},
+                    "notes": {"type": "string", "description": "處置備註（例如：已電訪、已轉診、觀察中）"},
+                },
+                "required": ["alert_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_reminder",
+            "description": "為病患建立提醒事項（例如測血壓、服藥、回診）。立即生效。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer"},
+                    "reminder_type": {"type": "string", "enum": ["med", "appointment", "checkup", "custom"]},
+                    "title": {"type": "string", "description": "提醒標題，病患會看到"},
+                    "scheduled_at": {"type": "string", "description": "ISO 8601 datetime，例如 2026-12-19T09:00:00"},
+                    "body": {"type": "string", "description": "可選：提醒訊息內文"},
+                    "repeat_rule": {"type": "string", "description": "可選：'daily' / 'weekly' / 'monthly'"},
+                },
+                "required": ["patient_id", "reminder_type", "title", "scheduled_at"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_line_push",
+            "description": (
+                "草擬一則要傳給病患的 LINE 訊息。**此工具不會立即送出** — 會回傳 proposal_id，"
+                "由值班人員在介面上按「確認送出」才會真的傳。你應該在草擬完成後告訴值班人員去確認。"
+                "常用情境：病患回報症狀後需要追問、送衛教資訊、提醒回診。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer"},
+                    "text": {"type": "string", "description": "完整訊息內文（繁體中文、親切口吻、300 字內）"},
+                    "reason": {"type": "string", "description": "為何要送此訊息（給值班人員判斷用）"},
+                },
+                "required": ["patient_id", "text"],
+            },
+        },
+    },
+]
+
+
+# ─── dispatcher ─────────────────────────────────────────────────────────────
+_READ_TOOLS = {
+    "search_patients": search_patients,
+    "get_patient_summary": get_patient_summary,
+    "get_recent_messages": get_recent_messages,
+    "list_alerts": list_alerts,
+    "get_alert_detail": get_alert_detail,
+}
+_WRITE_TOOLS = {
+    "ack_alert": ack_alert,
+    "create_reminder": create_reminder,
+    "propose_line_push": propose_line_push,
+}
+
+
+def dispatch(name: str, args: dict[str, Any]) -> Any:
+    """Call a tool by name. Returns whatever the tool returns (JSON-serializable)."""
+    fn = _READ_TOOLS.get(name) or _WRITE_TOOLS.get(name)
+    if not fn:
+        return {"error": f"unknown tool: {name}"}
+    try:
+        return fn(**(args or {}))
+    except TypeError as e:
+        return {"error": f"bad arguments for {name}: {e}"}
+    except Exception as e:
+        log.exception("tool %s raised", name)
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+# ─── context snapshot (for briefing) ────────────────────────────────────────
+def shift_snapshot(hours_back: int = 8) -> dict:
+    """One-shot snapshot of all state a briefing needs. No AI call."""
+    cutoff = datetime.now() - timedelta(hours=hours_back)
+    with session_scope() as s:
+        # Counts
+        new_urgent = s.query(Alert).filter(
+            Alert.status == "new", Alert.severity == "urgent",
+        ).count()
+        new_warn = s.query(Alert).filter(
+            Alert.status == "new", Alert.severity == "warning",
+        ).count()
+        new_info = s.query(Alert).filter(
+            Alert.status == "new", Alert.severity == "info",
+        ).count()
+        acked_recent = s.query(Alert).filter(
+            Alert.status == "acked", Alert.acked_at >= cutoff,
+        ).count()
+
+        # Open alerts (details)
+        open_rows = (
+            s.query(Alert, Patient)
+            .join(Patient, Alert.patient_id == Patient.patient_id)
+            .filter(Alert.status == "new")
+            .order_by(Alert.severity.desc(), Alert.created_at.desc())
+            .limit(20)
+            .all()
+        )
+        open_alerts = [
+            {
+                "alert_id": a.alert_id,
+                "patient_name": p.name,
+                "patient_no": p.patient_no,
+                "severity": a.severity,
+                "category": a.category,
+                "summary": a.summary,
+                "user_text": (a.user_text or "")[:300],
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+            for a, p in open_rows
+        ]
+
+        # Patient activity in window
+        active_rows = (
+            s.query(Patient, Message)
+            .join(Conversation, Conversation.patient_id == Patient.patient_id)
+            .join(Message, Message.conversation_id == Conversation.conversation_id)
+            .filter(Message.created_at >= cutoff)
+            .order_by(Message.created_at.desc())
+            .limit(80)
+            .all()
+        )
+        patients_active: dict[int, dict] = {}
+        for p, m in active_rows:
+            if p.patient_id not in patients_active:
+                patients_active[p.patient_id] = {
+                    "patient_id": p.patient_id,
+                    "patient_no": p.patient_no,
+                    "name": p.name,
+                    "msg_count": 0,
+                    "last_at": m.created_at.isoformat() if m.created_at else None,
+                }
+            patients_active[p.patient_id]["msg_count"] += 1
+
+    return {
+        "window_hours": hours_back,
+        "generated_at": datetime.now().isoformat(),
+        "counts": {
+            "new_urgent": new_urgent,
+            "new_warning": new_warn,
+            "new_info": new_info,
+            "acked_recent": acked_recent,
+        },
+        "open_alerts": open_alerts,
+        "patients_active": list(patients_active.values()),
+    }
