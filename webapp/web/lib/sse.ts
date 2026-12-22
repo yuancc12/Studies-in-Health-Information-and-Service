@@ -16,7 +16,7 @@ export function openResearchStream(url: string, handlers: StreamHandlers) {
 
   es.onopen = () => handlers.onOpen?.();
 
-  es.onmessage = (ev) => {
+  const dispatch = (ev: MessageEvent) => {
     if (!ev.data) return;
     try {
       const parsed = JSON.parse(ev.data) as ResearchEvent;
@@ -25,6 +25,22 @@ export function openResearchStream(url: string, handlers: StreamHandlers) {
       // ignore malformed frames
     }
   };
+
+  // Backend emits SSE frames with `event:` set to the event type
+  // (agent_status, plan, screenshot, …). EventSource.onmessage only
+  // catches the default channel, so each named type needs its own listener.
+  es.onmessage = dispatch;
+  for (const t of [
+    "agent_status",
+    "plan",
+    "screenshot",
+    "heartbeat",
+    "run_stats",
+    "done",
+    "error",
+  ]) {
+    es.addEventListener(t, dispatch as EventListener);
+  }
 
   es.onerror = (err) => {
     handlers.onError?.(err);

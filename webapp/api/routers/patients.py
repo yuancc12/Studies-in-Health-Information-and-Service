@@ -19,6 +19,9 @@ from dependencies.auth import (
 )
 from services import db_service
 
+# Legacy module — sys.path shim is applied in main.py
+from agent_tools import confirm_line_push, propose_line_push  # type: ignore
+
 log = logging.getLogger("patients_router")
 router = APIRouter()
 
@@ -42,6 +45,10 @@ class PatientUpdate(BaseModel):
 
 class AssignRequest(BaseModel):
     user_id: int | None = Field(None, description="Pass null to unassign")
+
+
+class LinePushRequest(BaseModel):
+    text: str = Field(..., max_length=1000)
 
 
 # ─── helpers ───────────────────────────────────────────────────────────────
@@ -140,7 +147,7 @@ def delete_patient(
 def assign_patient(
     patient_id: int,
     req: AssignRequest,
-    user: dict[str, Any] = Depends(require_admin_or_above),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict:
     result = db_service.assign_patient(patient_id, req.user_id)
     if not result.get("ok"):
@@ -188,3 +195,45 @@ def patient_brief(
     if row.get("error"):
         raise HTTPException(404, row["error"])
     return row
+
+
+@router.post("/{patient_id}/line-push")
+def patient_line_push(
+    patient_id: int,
+    req: LinePushRequest,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict:
+    """Send a free-form LINE text message to this patient and log it to chat history.
+
+    Thin wrapper around `agent_tools.propose_line_push` (which resolves the
+    patient's LineBinding) + `confirm_line_push` (which dispatches + logs to
+    the Message table so the chat tab reflects the staff reply on next fetch).
+    """
+    _require_patient_access(patient_id, user, request)
+
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(400, "回覆內容不可為空")
+
+    proposal_result = propose_line_push(patient_id=patient_id, text=text, reason="staff_direct")
+    if not proposal_result.get("ok"):
+        err = proposal_result.get("error", "proposal failed")
+        log.info(
+            "patients.line_push user_id=%s patient_id=%s ok=False detail=%s",
+            user["user_id"], patient_id, err,
+        )
+        raise HTTPException(400, err)
+
+    proposal = proposal_result["proposal"]
+    actor = f"user:{user['user_id']}:{user.get('username') or ''}"
+    result = confirm_line_push(proposal, actor=actor)
+
+    ok = bool(result.get("ok"))
+    log.info(
+        "patients.line_push user_id=%s patient_id=%s ok=%s detail=%s",
+        user["user_id"], patient_id, ok, result.get("detail") or result.get("error"),
+    )
+    if not ok:
+        raise HTTPException(400, result.get("error", "push failed"))
+    return {"ok": True, "detail": result.get("detail", "sent")}

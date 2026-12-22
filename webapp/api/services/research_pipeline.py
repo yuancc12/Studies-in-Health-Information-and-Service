@@ -231,7 +231,10 @@ async def _run_browser(sess: ResearchSession) -> tuple[str, dict | None]:
                 jpeg = await loop.run_in_executor(
                     None, lambda: browser._screenshot(timeout=2.0)
                 )
-                if jpeg:
+                # Headless chromium emits ~1-3 KB blank JPEGs before the first
+                # navigation; real page screenshots are 20-200 KB. Drop blanks
+                # so the UI never shows a black frame.
+                if jpeg and len(jpeg) >= 4000:
                     shot_n += 1
                     if shot_n % 4 == 1:
                         try:

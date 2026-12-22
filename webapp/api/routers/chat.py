@@ -9,7 +9,9 @@ Auth model (same filter as patients):
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -113,6 +115,77 @@ async def staff_chat_turn(
         tool_trace=trace,
         pending_pushes=pending,
     )
+
+
+class DecideRequest(BaseModel):
+    message: str = Field(..., max_length=4000)
+
+
+class DecideResponse(BaseModel):
+    mode: str  # "direct" | "research"
+    reason: str
+
+
+_DECIDE_SYSTEM = (
+    "你是一個路由決策器，幫助台灣的健康管理師判斷問題該怎麼回答。"
+    "輸出 JSON：{\"mode\": \"direct\"|\"research\", \"reason\": \"<一句中文理由，≤30字>\"}。\n"
+    "選 \"research\"（啟動瀏覽器上網查）當問題需要：\n"
+    "  - 最新政策、公告、補助、健保給付細節\n"
+    "  - 特定醫院/診所/機構資訊\n"
+    "  - 時效性資料（最新疫情、最新藥物核准）\n"
+    "  - 使用者明確要求「搜尋」「查最新」「上網查」\n"
+    "選 \"direct\"（直接回答，不開瀏覽器）當問題可用既有醫療常識、臨床判斷、系統內資料回答，例如：\n"
+    "  - 一般衛教、症狀判讀、藥物常識\n"
+    "  - 本系統內的病患/預警/交班查詢（會由工具呼叫處理）\n"
+    "  - 閒聊、流程說明、問候。\n"
+    "請嚴格輸出合法 JSON，不要加其他文字。"
+)
+
+
+@router.post("/decide", response_model=DecideResponse)
+def decide(
+    req: DecideRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> DecideResponse:
+    """Classify whether the user's turn needs web research or direct chat."""
+    msg = req.message.strip()
+    if not msg:
+        raise HTTPException(400, "empty message")
+
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        # Fail-open: default to direct so chat still works without key
+        return DecideResponse(mode="direct", reason="未設定 API key，先直接回答")
+
+    try:
+        from openai import OpenAI
+
+        oai = OpenAI(api_key=api_key)
+        resp = oai.chat.completions.create(
+            model=os.getenv("DECIDE_MODEL", "gpt-4o-mini"),
+            messages=[
+                {"role": "system", "content": _DECIDE_SYSTEM},
+                {"role": "user", "content": msg},
+            ],
+            temperature=0,
+            max_tokens=150,
+            response_format={"type": "json_object"},
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        data = json.loads(raw)
+        mode = data.get("mode", "direct")
+        reason = (data.get("reason") or "").strip()[:60] or "未提供理由"
+        if mode not in ("direct", "research"):
+            mode = "direct"
+        log.info(
+            "chat.decide user_id=%s mode=%s reason=%r",
+            user["user_id"], mode, reason[:40],
+        )
+        return DecideResponse(mode=mode, reason=reason)
+    except Exception as e:
+        log.exception("chat.decide failed")
+        # Fail-open to direct so the user can still get an answer.
+        return DecideResponse(mode="direct", reason=f"判斷失敗（{type(e).__name__}），先直接回答")
 
 
 @router.post("/staff/confirm-push")

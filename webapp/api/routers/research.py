@@ -35,7 +35,7 @@ class ResearchStartResponse(BaseModel):
 
 
 @router.post("", response_model=ResearchStartResponse)
-def start(
+async def start(
     req: ResearchRequest,
     user: dict[str, Any] = Depends(require_any_authenticated),
 ) -> ResearchStartResponse:

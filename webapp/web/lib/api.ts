@@ -40,6 +40,15 @@ export function sendStaffChat(message: string) {
   return post<StaffChatResponse>("/chat/staff", { message });
 }
 
+export interface RouteDecision {
+  mode: "direct" | "research";
+  reason: string;
+}
+
+export function decideRoute(message: string) {
+  return post<RouteDecision>("/chat/decide", { message });
+}
+
 export function researchStreamUrl(sessionId: string) {
   return `${API_BASE}/research/${encodeURIComponent(sessionId)}/stream`;
 }

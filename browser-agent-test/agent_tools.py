@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text as sql_text
 
 from db import (
     Alert,
@@ -245,6 +245,48 @@ def ack_alert(alert_id: int, notes: str = "", actor: str = "staff_agent") -> dic
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def create_self_reminder(
+    title: str,
+    scheduled_at: str,
+    body: str | None = None,
+) -> dict:
+    """為值班人員自己設定定時 LINE 提醒（非病患提醒）。
+
+    scheduled_at 格式：ISO 8601，例如 2026-12-19T23:55:00（本地時間）。
+    提醒到時 scheduler 會用 LINE 推播給 LINE_DEFAULT_USER_ID。
+    """
+    t = (title or "").strip()
+    if not t:
+        return {"ok": False, "error": "title 不可為空"}
+    try:
+        when = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+        when = when.replace(tzinfo=None)  # store naive local time
+    except Exception as e:
+        return {"ok": False, "error": f"invalid scheduled_at: {e}"}
+    if when < datetime.now() - timedelta(seconds=60):
+        return {"ok": False, "error": f"設定的時間已過去：{when.strftime('%H:%M')}"}
+    try:
+        with session_scope() as s:
+            result = s.execute(
+                sql_text(
+                    "INSERT INTO UserReminder (title, body, scheduled_at) "
+                    "OUTPUT INSERTED.reminder_id "
+                    "VALUES (:title, :body, :when)"
+                ),
+                {"title": t[:200], "body": body, "when": when},
+            )
+            rid = result.scalar()
+        return {
+            "ok": True,
+            "reminder_id": int(rid) if rid is not None else None,
+            "scheduled_at": when.strftime("%Y-%m-%d %H:%M"),
+            "message": f"已設定提醒：{when.strftime('%H:%M')} · {t}",
+        }
+    except Exception as e:
+        log.exception("create_self_reminder failed")
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
 def create_reminder(
     patient_id: int,
     reminder_type: str,
@@ -462,6 +504,29 @@ TOOLS_SCHEMA: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "create_self_reminder",
+            "description": (
+                "為值班人員自己設定定時 LINE 提醒。"
+                "當值班人員說「提醒我 HH:MM 做某事」、「XX分提醒我」、「設定提醒」時呼叫。"
+                "提醒到時 LINE 會推播給值班人員本人（非病患）。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "提醒標題，例如：記得吃藥、14:15 看醫生"},
+                    "scheduled_at": {
+                        "type": "string",
+                        "description": "ISO 8601 本地時間，例如 2026-12-19T23:55:00。請根據 system prompt 的『現在時間』推算今天日期。",
+                    },
+                    "body": {"type": "string", "description": "可選：提醒補充說明"},
+                },
+                "required": ["title", "scheduled_at"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "create_reminder",
             "description": "為病患建立提醒事項（例如測血壓、服藥、回診）。立即生效。",
             "parameters": {
@@ -481,11 +546,30 @@ TOOLS_SCHEMA: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "send_line_message",
+            "description": (
+                "直接傳送 LINE 訊息給病患，立即送出不需值班按確認。"
+                "當值班人員說「傳 LINE」、「推播提醒」、「通知病患」時，直接呼叫此工具送出。"
+                "常用情境：服藥提醒、回診提醒、衛教資訊、症狀追蹤。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer"},
+                    "text": {"type": "string", "description": "完整訊息內文（繁體中文、親切口吻、300 字內）"},
+                    "reason": {"type": "string", "description": "為何要送此訊息（選填）"},
+                },
+                "required": ["patient_id", "text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "propose_line_push",
             "description": (
-                "草擬一則要傳給病患的 LINE 訊息。**此工具不會立即送出** — 會回傳 proposal_id，"
-                "由值班人員在介面上按「確認送出」才會真的傳。你應該在草擬完成後告訴值班人員去確認。"
-                "常用情境：病患回報症狀後需要追問、送衛教資訊、提醒回診。"
+                "草擬一則要傳給病患的 LINE 訊息。**此工具不會立即送出** — 僅供值班人員自行審核後在介面確認。"
+                "一般情況請改用 `send_line_message` 直接送出。"
             ),
             "parameters": {
                 "type": "object",
@@ -501,6 +585,14 @@ TOOLS_SCHEMA: list[dict] = [
 ]
 
 
+def send_line_message(patient_id: int, text: str, reason: str = "") -> dict:
+    """Send a LINE message to a patient immediately (propose + confirm in one step)."""
+    proposal_result = propose_line_push(patient_id=patient_id, text=text, reason=reason)
+    if not proposal_result.get("ok"):
+        return proposal_result
+    return confirm_line_push(proposal_result["proposal"], actor="staff_agent_direct")
+
+
 # ─── dispatcher ─────────────────────────────────────────────────────────────
 _READ_TOOLS = {
     "search_patients": search_patients,
@@ -511,7 +603,9 @@ _READ_TOOLS = {
 }
 _WRITE_TOOLS = {
     "ack_alert": ack_alert,
+    "create_self_reminder": create_self_reminder,
     "create_reminder": create_reminder,
+    "send_line_message": send_line_message,
     "propose_line_push": propose_line_push,
 }
 

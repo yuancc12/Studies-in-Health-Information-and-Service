@@ -23,11 +23,13 @@ import asyncio
 import logging
 import os
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+import json  # noqa: E402
 
 from fastapi import FastAPI, Header, HTTPException, Request  # noqa: E402
 from linebot.v3 import WebhookParser  # noqa: E402
@@ -45,6 +47,8 @@ from linebot.v3.webhooks import (  # noqa: E402
     TextMessageContent,
 )
 from openai import OpenAI  # noqa: E402
+
+from agent_tools import dispatch  # type: ignore  # noqa: E402
 
 from db import (  # noqa: E402
     AgentAction,
@@ -112,6 +116,92 @@ CHAT_SYSTEM_PROMPT = (
     "5. 回覆保持親切、口語化。LINE 訊息請控制在 300 字以內，避免冗長條列。\n"
     "6. 若問題超出健康範疇（政治、娛樂等），禮貌婉拒並引導回健康話題。"
 )
+
+# ─── staff LINE — regex reminder parser + plain AI chat ─────────────────────
+# gpt-6.3-astra-healthcare doesn't support function tools in /v1/chat/completions.
+# Reminders are parsed locally with regex; non-reminder messages use the model
+# as a plain chat assistant (no tools, no 400 error).
+
+_TIME_QUAL = r'(?:凌晨|早上|上午|下午|晚上|今天|明天)?\s*'
+_REM_RE = re.compile(
+    # 提醒我 [qualifier] HH:MM [task]
+    r'提醒我\s*' + _TIME_QUAL + r'(\d{1,2})[：:點時](\d{0,2})(?:分)?\s*(.*?)\s*$|'
+    # [qualifier] HH:MM 提醒我 [task]
+    r'' + _TIME_QUAL + r'(\d{1,2})[：:點時](\d{0,2})(?:分)?\s*(?:提醒我|記得)\s*(.*?)\s*$',
+    re.MULTILINE,
+)
+
+STAFF_LINE_SYSTEM_PROMPT = (
+    "你是值班人員的 LINE 提醒助手。\n"
+    "【重要】：你有能力設定定時提醒，到時間系統會自動用 LINE 推播給你。\n"
+    "- 若訊息含有時間（例如「提醒我23:55吃藥」），系統已自動設定，你只需確認。\n"
+    "- 若說「提醒我做某事」但沒說時間，請回覆：「請問幾點要提醒？例如輸入：提醒我23:55吃藥」\n"
+    "- 絕對不要說『我沒辦法設定提醒』或建議對方自己設手機鬧鐘。\n"
+    "現在時間：{now}\n"
+    "回覆用繁體中文，簡潔。"
+)
+
+
+def _parse_line_reminder(text: str) -> dict | None:
+    """Return create_self_reminder args if text is a reminder request, else None."""
+    m = _REM_RE.search(text)
+    if not m:
+        return None
+    if m.group(1) is not None:      # 提醒我 HH:MM task
+        h_s, mi_s, task = m.group(1), m.group(2), m.group(3)
+    else:                           # HH:MM 提醒我 task
+        h_s, mi_s, task = m.group(4), m.group(5), m.group(6)
+    try:
+        h, mi = int(h_s), int(mi_s) if mi_s else 0
+        if not (0 <= h <= 23 and 0 <= mi <= 59):
+            return None
+    except (ValueError, TypeError):
+        return None
+    task = (task or "").strip() or "提醒"
+    when = datetime.now().replace(hour=h, minute=mi, second=0, microsecond=0)
+    if when < datetime.now():
+        when += timedelta(days=1)
+    return {"title": task[:200], "scheduled_at": when.isoformat()}
+
+
+def staff_line_reply(text: str) -> str:
+    """Handle staff user's LINE messages: reminders via regex, rest via plain AI."""
+    # 1. Try regex reminder parsing — no OpenAI call needed.
+    reminder_args = _parse_line_reminder(text)
+    if reminder_args:
+        result = dispatch("create_self_reminder", reminder_args)
+        if result.get("ok"):
+            log.info("staff_line reminder set: %s", result)
+            return (
+                f"✅ 提醒已設定\n"
+                f"時間：{reminder_args['scheduled_at'][11:16]}\n"
+                f"內容：{reminder_args['title']}"
+            )
+        return f"⚠️ 設定提醒失敗：{result.get('error', '未知錯誤')}"
+
+    # 2. General chat — no function tools to avoid 400 with reasoning model.
+    oai = _get_oai()
+    if not oai:
+        return "⚠️ OPENAI_API_KEY 未設定。"
+    try:
+        resp = oai.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": STAFF_LINE_SYSTEM_PROMPT.format(
+                        now=datetime.now().strftime("%Y-%m-%d %H:%M")
+                    ),
+                },
+                {"role": "user", "content": text},
+            ],
+            max_completion_tokens=600,
+        )
+        return (resp.choices[0].message.content or "").strip() or "(無回應)"
+    except Exception as e:
+        log.exception("staff_line_reply OpenAI error")
+        return f"⚠️ AI 錯誤：{type(e).__name__}: {e}"
+
 
 # ─── messages (edit here to tweak tone) ─────────────────────────────────────
 WELCOME_MSG = (
@@ -694,6 +784,14 @@ async def handle_event(event):
     if isinstance(event, MessageEvent) and isinstance(event.message, TextMessageContent):
         text = (event.message.text or "").strip()
         log.info("msg from %s: %r", source_user_id[:10] + "…", text[:50])
+
+        # If this message is from the staff user (LINE_DEFAULT_USER_ID), route to
+        # the tool-capable staff agent instead of the patient chat AI.
+        staff_line_id = os.getenv("LINE_DEFAULT_USER_ID", "").strip()
+        if staff_line_id and source_user_id == staff_line_id:
+            answer = await asyncio.to_thread(staff_line_reply, text)
+            reply(event.reply_token, answer)
+            return
 
         existing = find_binding(source_user_id)
         is_bound = existing is not None

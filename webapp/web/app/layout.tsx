@@ -26,7 +26,7 @@ export default async function RootLayout({
   const user = await getSession();
 
   return (
-    <html lang="zh-Hant">
+    <html lang="zh-Hant" suppressHydrationWarning>
       <body className={`${inter.variable} ${spaceGrotesk.variable} font-sans`}>
         {user ? (
           <div className="flex min-h-screen bg-background">

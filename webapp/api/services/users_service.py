@@ -164,10 +164,82 @@ def create_user(
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def update_user(
+    user_id: int,
+    *,
+    display_name: str | None = None,
+    role: str | None = None,
+    is_active: bool | None = None,
+) -> dict[str, Any]:
+    """Partial update. Router enforces 'can't demote last super_admin'."""
+    fields: dict[str, Any] = {}
+    if display_name is not None:
+        dn = display_name.strip()
+        if not dn:
+            return {"ok": False, "error": "display_name cannot be empty"}
+        fields["display_name"] = dn
+    if role is not None:
+        if role not in ("super_admin", "admin", "staff"):
+            return {"ok": False, "error": f"invalid role: {role}"}
+        fields["role"] = role
+    if is_active is not None:
+        fields["is_active"] = 1 if is_active else 0
+    if not fields:
+        return {"ok": False, "error": "nothing to update"}
+
+    set_clause = ", ".join(f"{k} = :{k}" for k in fields)
+    params = dict(fields)
+    params["uid"] = user_id
+    try:
+        with session_scope() as s:
+            result = s.execute(
+                text(f"UPDATE Users SET {set_clause} WHERE user_id = :uid"),
+                params,
+            )
+            if result.rowcount == 0:
+                return {"ok": False, "error": f"user {user_id} not found"}
+        return {"ok": True}
+    except Exception as e:
+        log.exception("update_user failed")
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def reset_password(user_id: int, new_password: str) -> dict[str, Any]:
+    if not new_password or len(new_password) < 6:
+        return {"ok": False, "error": "password must be >= 6 chars"}
+    pw_hash = hash_password(new_password)
+    try:
+        with session_scope() as s:
+            result = s.execute(
+                text("UPDATE Users SET password_hash = :pw WHERE user_id = :uid"),
+                {"pw": pw_hash, "uid": user_id},
+            )
+            if result.rowcount == 0:
+                return {"ok": False, "error": f"user {user_id} not found"}
+        return {"ok": True}
+    except Exception as e:
+        log.exception("reset_password failed")
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def count_active_super_admins() -> int:
+    with session_scope() as s:
+        row = s.execute(
+            text(
+                "SELECT COUNT(*) FROM Users "
+                "WHERE role = 'super_admin' AND is_active = 1"
+            )
+        ).first()
+        return int(row[0]) if row else 0
+
+
 __all__ = [
     "get_user_by_username",
     "get_user_by_id",
     "update_last_login",
     "list_users",
     "create_user",
+    "update_user",
+    "reset_password",
+    "count_active_super_admins",
 ]

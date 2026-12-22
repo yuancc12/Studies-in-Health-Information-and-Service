@@ -12,8 +12,11 @@ Run:
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 # ── sys.path shim ──────────────────────────────────────────────────────────
@@ -34,12 +37,43 @@ load_dotenv(_LEGACY / ".env", override=False)  # fall back to legacy .env
 from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
-from routers import alerts, auth, chat, patients, research, system, webhook  # noqa: E402
+from routers import (  # noqa: E402
+    alerts,
+    auth,
+    chat,
+    patients,
+    reminders,
+    research,
+    system,
+    users,
+    webhook,
+)
+from services.reminder_scheduler import scheduler_loop  # noqa: E402
+
+log = logging.getLogger("main")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the background reminder scheduler, stop it cleanly on shutdown."""
+    stop = asyncio.Event()
+    task = asyncio.create_task(scheduler_loop(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+
 
 app = FastAPI(
     title="HealthAgent API",
     description="REST + SSE backend wrapping the legacy browser-agent-test package.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 # ── CORS: allow the Next.js dev server + any explicit extras from env ─────
@@ -64,6 +98,8 @@ app.include_router(patients.router, prefix="/api/patients", tags=["patients"])
 app.include_router(alerts.router, prefix="/api/alerts", tags=["alerts"])
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(system.router, prefix="/api/system", tags=["system"])
+app.include_router(users.router, prefix="/api/users", tags=["users"])
+app.include_router(reminders.router, prefix="/api/reminders", tags=["reminders"])
 app.include_router(webhook.router, prefix="/webhook", tags=["webhook"])
 
 
