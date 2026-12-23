@@ -37,6 +37,12 @@
   }
 }
 
+@layer components {
+  .input-base {
+    @apply w-full rounded-lg border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0 disabled:opacity-50;
+  }
+}
+
 @layer utilities {
   .hero-gradient {
     background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #fbbf24 100%);

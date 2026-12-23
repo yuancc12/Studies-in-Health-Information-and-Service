@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  Trash2,
   User,
   UserCheck,
 } from "lucide-react";
@@ -148,9 +149,11 @@ async function readError(res: Response): Promise<string> {
 export function PatientDetailClient({
   id,
   patient,
+  isSuperAdmin = false,
 }: {
   id: string;
   patient: PatientRow;
+  isSuperAdmin?: boolean;
 }) {
   const router = useRouter();
   const displayNo = patient.patient_no ?? id;
@@ -199,6 +202,7 @@ export function PatientDetailClient({
           <TabsTrigger value="chat">對話記錄</TabsTrigger>
           <TabsTrigger value="alerts">預警</TabsTrigger>
           <TabsTrigger value="brief">交班簡報</TabsTrigger>
+          <TabsTrigger value="documents">文件記錄</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="mt-4">
@@ -212,6 +216,9 @@ export function PatientDetailClient({
         </TabsContent>
         <TabsContent value="brief" className="mt-4">
           <BriefTab patientId={id} />
+        </TabsContent>
+        <TabsContent value="documents" className="mt-4">
+          <DocumentsTab patientId={id} isSuperAdmin={isSuperAdmin} />
         </TabsContent>
       </Tabs>
 
@@ -357,14 +364,9 @@ function ChatTab({ patientId }: { patientId: string }) {
   }, [patientId]);
 
   React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      if (cancelled) return;
-      await fetchChat();
-    })();
-    return () => {
-      cancelled = true;
-    };
+    void fetchChat();
+    const interval = setInterval(() => void fetchChat(), 10_000);
+    return () => clearInterval(interval);
   }, [fetchChat]);
 
   // Optimistically append a just-sent outgoing message so the staff sees their
@@ -642,14 +644,9 @@ function AlertsTab({ patientId }: { patientId: string }) {
   }, [patientId]);
 
   React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      if (cancelled) return;
-      await fetchAlerts();
-    })();
-    return () => {
-      cancelled = true;
-    };
+    void fetchAlerts();
+    const interval = setInterval(() => void fetchAlerts(), 15_000);
+    return () => clearInterval(interval);
   }, [fetchAlerts]);
 
   if (state.loading) return <LoadingCard label="載入預警…" />;
@@ -974,6 +971,436 @@ function BriefSection({ value }: { value: unknown }) {
     );
   }
   return null;
+}
+
+// ---------- Documents ----------
+
+const DOC_TYPE_LABEL: Record<string, string> = {
+  medical_order: "醫囑",
+  lab_result: "檢驗報告",
+  discharge_summary: "出院摘要",
+  clinical_note: "臨床筆記",
+  other: "其他",
+};
+
+interface DocumentRow {
+  doc_id: number;
+  patient_id: number;
+  title: string;
+  doc_type: string;
+  preview?: string | null;
+  content?: string | null;
+  created_at?: string | null;
+}
+
+function DocumentsTab({
+  patientId,
+  isSuperAdmin,
+}: {
+  patientId: string;
+  isSuperAdmin: boolean;
+}) {
+  const [state, setState] = React.useState<{
+    loading: boolean;
+    error: string | null;
+    docs: DocumentRow[];
+  }>({ loading: true, error: null, docs: [] });
+  const [expanded, setExpanded] = React.useState<number | null>(null);
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [editTarget, setEditTarget] = React.useState<DocumentRow | null>(null);
+  const [deleting, setDeleting] = React.useState<number | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
+  const [selectedType, setSelectedType] = React.useState<string>("all");
+  const [searchText, setSearchText] = React.useState<string>("");
+
+  const fetchDocs = React.useCallback(async () => {
+    setState((s) => ({ ...s, loading: true, error: null }));
+    try {
+      const res = await fetch(`/api/proxy/patients/${patientId}/documents`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const msg = await readError(res);
+        setState({ loading: false, error: msg, docs: [] });
+        return;
+      }
+      const data = (await res.json()) as DocumentRow[];
+      setState({ loading: false, error: null, docs: Array.isArray(data) ? data : [] });
+    } catch {
+      setState({ loading: false, error: "網路錯誤，無法載入文件記錄。", docs: [] });
+    }
+  }, [patientId]);
+
+  React.useEffect(() => {
+    void fetchDocs();
+  }, [fetchDocs]);
+
+  async function handleDelete(docId: number) {
+    if (!window.confirm("確定要刪除此文件？此操作無法復原。")) return;
+    setDeleting(docId);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/proxy/patients/${patientId}/documents/${docId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setActionError(await readError(res));
+        return;
+      }
+      await fetchDocs();
+    } catch {
+      setActionError("網路錯誤，請稍後再試。");
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  const filteredDocs = state.docs.filter((doc) => {
+    const matchType = selectedType === "all" || doc.doc_type === selectedType;
+    const matchSearch = !searchText.trim() || doc.title.toLowerCase().includes(searchText.toLowerCase());
+    return matchType && matchSearch;
+  });
+
+  if (state.loading) return <LoadingCard label="載入文件記錄…" />;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={selectedType}
+          onChange={(e) => setSelectedType(e.target.value)}
+          className="rounded-xl border border-border bg-white px-3 py-1.5 text-sm shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+        >
+          <option value="all">所有類型</option>
+          {Object.entries(DOC_TYPE_LABEL).map(([v, l]) => (
+            <option key={v} value={v}>{l}</option>
+          ))}
+        </select>
+        <input
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+          placeholder="搜尋標題…"
+          className="flex-1 min-w-[140px] rounded-xl border border-border bg-white px-3 py-1.5 text-sm shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+        />
+        {isSuperAdmin && (
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            新增文件
+          </Button>
+        )}
+      </div>
+
+      {actionError && <InlineError message={actionError} />}
+      {state.error && <InlineError message={state.error} />}
+
+      {filteredDocs.length === 0 ? (
+        <EmptyCard
+          icon={<FileText className="h-5 w-5" />}
+          title="尚無文件記錄"
+          description="此個案目前沒有任何文件記錄。"
+        />
+      ) : (
+        <div className="space-y-3">
+          {filteredDocs.map((doc) => (
+            <Card key={doc.doc_id}>
+              <CardContent className="p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-sm font-bold text-foreground">
+                        {doc.title}
+                      </span>
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        {DOC_TYPE_LABEL[doc.doc_type] ?? doc.doc_type}
+                      </span>
+                      <span className="ml-auto text-xs text-muted-foreground">
+                        {formatDate(doc.created_at)}
+                      </span>
+                    </div>
+                    {expanded === doc.doc_id ? (
+                      <div className="mt-2 space-y-2">
+                        <p className="whitespace-pre-wrap text-sm text-foreground">
+                          {doc.content ?? doc.preview ?? "（無內容）"}
+                        </p>
+                        <button onClick={() => setExpanded(null)} className="text-xs text-primary hover:underline">
+                          收起
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="mt-1">
+                        <p className="line-clamp-2 text-sm text-muted-foreground">
+                          {doc.preview ?? doc.content ?? ""}
+                        </p>
+                        <button
+                          onClick={() => {
+                            setExpanded(doc.doc_id);
+                            if (!doc.content) {
+                              fetch(`/api/proxy/patients/${patientId}/documents/${doc.doc_id}`)
+                                .then((r) => r.ok ? r.json() : null)
+                                .then((d: DocumentRow | null) => {
+                                  if (d) setState((s) => ({ ...s, docs: s.docs.map((x) => x.doc_id === d.doc_id ? { ...x, content: d.content } : x) }));
+                                })
+                                .catch(() => null);
+                            }
+                          }}
+                          className="mt-0.5 text-xs text-primary hover:underline"
+                        >
+                          展開全文
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {isSuperAdmin && (
+                    <div className="flex shrink-0 gap-1">
+                      <button
+                        onClick={() => setEditTarget(doc)}
+                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        title="編輯文件"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => void handleDelete(doc.doc_id)}
+                        disabled={deleting === doc.doc_id}
+                        className="rounded p-1 text-muted-foreground hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                        title="刪除文件"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {isSuperAdmin && createOpen && (
+        <CreateDocDialog
+          open={createOpen}
+          patientId={patientId}
+          onClose={() => setCreateOpen(false)}
+          onSuccess={() => { setCreateOpen(false); void fetchDocs(); }}
+        />
+      )}
+      {isSuperAdmin && editTarget && (
+        <EditDocDialog
+          doc={editTarget}
+          patientId={patientId}
+          onClose={() => setEditTarget(null)}
+          onSuccess={() => {
+            setEditTarget(null);
+            void fetchDocs();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function CreateDocDialog({
+  open,
+  patientId,
+  onClose,
+  onSuccess,
+}: {
+  open: boolean;
+  patientId: string;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const [title, setTitle] = React.useState("");
+  const [docType, setDocType] = React.useState("clinical_note");
+  const [content, setContent] = React.useState("");
+  const [submitting, setSubmitting] = React.useState(false);
+  const [localError, setLocalError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (open) {
+      setTitle("");
+      setDocType("clinical_note");
+      setContent("");
+      setLocalError(null);
+    }
+  }, [open]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) { setLocalError("標題不可為空。"); return; }
+    if (!content.trim()) { setLocalError("內容不可為空。"); return; }
+    setSubmitting(true);
+    setLocalError(null);
+    try {
+      const res = await fetch(`/api/proxy/patients/${patientId}/documents`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title.trim(), doc_type: docType, content: content.trim() }),
+      });
+      if (!res.ok) { setLocalError(await readError(res)); return; }
+      onSuccess();
+    } catch {
+      setLocalError("網路錯誤，請稍後再試。");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <form onSubmit={submit} className="space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-bold text-foreground">新增文件記錄</h2>
+          <p className="mt-1 text-sm text-muted-foreground">新增後將自動加入 RAG 索引，可供 AI 查詢。</p>
+        </div>
+
+        {localError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {localError}
+          </div>
+        )}
+
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+            標題 <span className="text-red-500">*</span>
+          </span>
+          <Input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="例：2026-12-22 門診醫囑"
+            disabled={submitting}
+            required
+          />
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-muted-foreground">文件類型</span>
+          <select
+            value={docType}
+            onChange={(e) => setDocType(e.target.value)}
+            disabled={submitting}
+            className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-50"
+          >
+            {Object.entries(DOC_TYPE_LABEL).map(([v, l]) => (
+              <option key={v} value={v}>{l}</option>
+            ))}
+          </select>
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+            內容 <span className="text-red-500">*</span>
+          </span>
+          <Textarea
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            placeholder="輸入文件全文…"
+            rows={8}
+            disabled={submitting}
+            required
+          />
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>取消</Button>
+          <Button type="submit" disabled={submitting}>{submitting ? "儲存中…" : "儲存"}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function EditDocDialog({
+  doc,
+  patientId,
+  onClose,
+  onSuccess,
+}: {
+  doc: DocumentRow;
+  patientId: string;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const [title, setTitle] = React.useState(doc.title);
+  const [docType, setDocType] = React.useState(doc.doc_type);
+  const [content, setContent] = React.useState(doc.content ?? "");
+  const [loadingContent, setLoadingContent] = React.useState(!doc.content);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [localError, setLocalError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (doc.content) { setContent(doc.content); setLoadingContent(false); return; }
+    fetch(`/api/proxy/patients/${patientId}/documents/${doc.doc_id}`)
+      .then((r) => r.ok ? r.json() : null)
+      .then((d: DocumentRow | null) => { if (d) setContent(d.content ?? ""); })
+      .catch(() => null)
+      .finally(() => setLoadingContent(false));
+  }, [doc.doc_id, doc.content, patientId]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) { setLocalError("標題不可為空。"); return; }
+    const body: Record<string, string> = {};
+    if (title.trim() !== doc.title) body.title = title.trim();
+    if (docType !== doc.doc_type) body.doc_type = docType;
+    if (content.trim() !== (doc.content ?? "")) body.content = content.trim();
+    if (Object.keys(body).length === 0) { onClose(); return; }
+    setSubmitting(true);
+    setLocalError(null);
+    try {
+      const res = await fetch(`/api/proxy/patients/${patientId}/documents/${doc.doc_id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) { setLocalError(await readError(res)); return; }
+      onSuccess();
+    } catch {
+      setLocalError("網路錯誤，請稍後再試。");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      {loadingContent ? (
+        <div className="py-8 text-center text-sm text-muted-foreground">載入文件內容…</div>
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <div>
+            <h2 className="font-display text-xl font-bold text-foreground">編輯文件</h2>
+            <p className="mt-1 text-sm text-muted-foreground">修改後將自動更新 RAG 索引。</p>
+          </div>
+          {localError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{localError}</div>
+          )}
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">標題 <span className="text-red-500">*</span></span>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} disabled={submitting} required />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">文件類型</span>
+            <select
+              value={docType}
+              onChange={(e) => setDocType(e.target.value)}
+              disabled={submitting}
+              className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-50"
+            >
+              {Object.entries(DOC_TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">內容 <span className="text-red-500">*</span></span>
+            <Textarea value={content} onChange={(e) => setContent(e.target.value)} rows={8} disabled={submitting} required />
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>取消</Button>
+            <Button type="submit" disabled={submitting}>{submitting ? "儲存中…" : "儲存"}</Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
 }
 
 // ---------- shared pieces ----------

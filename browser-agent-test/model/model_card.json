@@ -1,0 +1,150 @@
+{
+  "name": "chronic-disease 12-month hospitalisation risk",
+  "population": "adults with >=1 of: diabetes, hypertension, asthma, coronary heart disease, stroke, emphysema",
+  "outcome": "any hospital admission in the following calendar year",
+  "data_source": "MEPS Panel 27 Longitudinal PUF (HC-252), 2022-2023, AHRQ",
+  "n_total": 3406,
+  "n_events": 445,
+  "event_rate": 0.1307,
+  "model": "standardised logistic regression, class-weight balanced",
+  "cv_auc_mean": 0.7249,
+  "cv_auc_sd": 0.0394,
+  "holdout_auc": 0.751,
+  "holdout_n": 1022,
+  "holdout_events": 134,
+  "features": [
+    {
+      "name": "AGEY1X",
+      "label": "年齡",
+      "median": 61.0,
+      "coef_per_sd": 0.5207
+    },
+    {
+      "name": "SEX",
+      "label": "性別",
+      "median": 2.0,
+      "coef_per_sd": 0.1615
+    },
+    {
+      "name": "OBTOTVY1",
+      "label": "去年門診次數",
+      "median": 5.0,
+      "coef_per_sd": 0.0418
+    },
+    {
+      "name": "ERTOTY1",
+      "label": "去年急診次數",
+      "median": 0.0,
+      "coef_per_sd": 0.3542
+    },
+    {
+      "name": "RXTOTY1",
+      "label": "去年處方數量",
+      "median": 12.0,
+      "coef_per_sd": 0.0534
+    },
+    {
+      "name": "INSCOVY1",
+      "label": "保險類型",
+      "median": 1.0,
+      "coef_per_sd": 0.1232
+    },
+    {
+      "name": "POVCATY1",
+      "label": "收入分類",
+      "median": 4.0,
+      "coef_per_sd": -0.0389
+    },
+    {
+      "name": "RTHLTH1",
+      "label": "自評健康",
+      "median": 3.0,
+      "coef_per_sd": 0.156
+    },
+    {
+      "name": "TOTEXPY1",
+      "label": "去年醫療總支出",
+      "median": 4137.5,
+      "coef_per_sd": 0.1929
+    },
+    {
+      "name": "N_CHRONIC",
+      "label": "慢性病數量",
+      "median": 1.0,
+      "coef_per_sd": -0.0176
+    },
+    {
+      "name": "DIABDXY1",
+      "label": "糖尿病",
+      "median": 0.0,
+      "coef_per_sd": 0.0628
+    },
+    {
+      "name": "HIBPDXY1",
+      "label": "高血壓",
+      "median": 1.0,
+      "coef_per_sd": 0.2063
+    },
+    {
+      "name": "ASTHDXY1",
+      "label": "氣喘",
+      "median": 0.0,
+      "coef_per_sd": 0.152
+    },
+    {
+      "name": "CHDDXY1",
+      "label": "冠心病",
+      "median": 0.0,
+      "coef_per_sd": 0.098
+    },
+    {
+      "name": "STRKDXY1",
+      "label": "中風",
+      "median": 0.0,
+      "coef_per_sd": 0.076
+    },
+    {
+      "name": "EMPHDXY1",
+      "label": "肺氣腫",
+      "median": 0.0,
+      "coef_per_sd": 0.0194
+    }
+  ],
+  "thresholds": [
+    {
+      "target_sensitivity": 0.9,
+      "cutoff": 0.3248,
+      "ppv": 0.1779,
+      "flagged_share": 0.6654,
+      "missed": 13
+    },
+    {
+      "target_sensitivity": 0.8,
+      "cutoff": 0.3965,
+      "ppv": 0.203,
+      "flagged_share": 0.5205,
+      "missed": 26
+    },
+    {
+      "target_sensitivity": 0.7,
+      "cutoff": 0.4617,
+      "ppv": 0.2338,
+      "flagged_share": 0.3933,
+      "missed": 40
+    },
+    {
+      "target_sensitivity": 0.5,
+      "cutoff": 0.5711,
+      "ppv": 0.319,
+      "flagged_share": 0.2055,
+      "missed": 67
+    }
+  ],
+  "limitations": [
+    "self-reported survey data, not clinical records",
+    "outcome is all-cause admission, not disease-specific",
+    "single panel, 2022-2023; subgroup estimates are noisy",
+    "not validated outside the United States",
+    "decision support only; not a substitute for clinical judgement"
+  ]
+}

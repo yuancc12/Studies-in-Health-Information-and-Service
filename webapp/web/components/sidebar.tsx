@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Activity, Bot, LogOut, Users, UserCog } from "lucide-react";
+import { Activity, BarChart3, Bot, LogOut, Users, UserCog } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { logout } from "@/lib/api";
@@ -20,6 +20,7 @@ type NavItem = {
 const ALL_ITEMS: NavItem[] = [
   { href: "/", label: "AI 助手", sub: "Research · Staff", icon: Bot, roles: ["super_admin", "admin", "staff"] },
   { href: "/patients", label: "病患中心", sub: "Patient Hub", icon: Users, roles: ["super_admin", "admin", "staff"] },
+  { href: "/risk", label: "住院風險評估", sub: "Risk Assessment", icon: BarChart3, roles: ["super_admin", "admin", "staff"] },
   { href: "/system", label: "系統監控", sub: "System Monitor", icon: Activity, roles: ["super_admin", "admin"] },
   { href: "/users", label: "👥 使用者管理", sub: "User Management", icon: UserCog, roles: ["super_admin"] },
 ];

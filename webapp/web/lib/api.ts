@@ -56,3 +56,68 @@ export function researchStreamUrl(sessionId: string) {
 export async function logout() {
   await fetch("/api/auth/logout", { method: "POST" });
 }
+
+// ─── Risk scoring ────────────────────────────────────────────────────────────
+
+export interface ScoreResponse {
+  risk: number;
+  tier: "high" | "medium" | "low";
+  threshold_used: number;
+  target_sensitivity: number;
+  expected_ppv_at_threshold: number;
+  cohort_base_rate: number;
+  drivers: Array<{ feature: string; label: string; contribution: number }>;
+}
+
+export function computeRisk(
+  values: Record<string, number>,
+  sensitivity = 0.80,
+): Promise<ScoreResponse> {
+  return post<ScoreResponse>("/risk/score", { values, sensitivity });
+}
+
+// ─── Documents ───────────────────────────────────────────────────────────────
+
+export interface DocumentRow {
+  doc_id: number;
+  patient_id: number;
+  title: string;
+  doc_type: "medical_order" | "lab_result" | "discharge_summary" | "clinical_note" | "other";
+  preview?: string | null;
+  content?: string | null;
+  created_by?: number | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export async function listDocuments(patientId: string | number): Promise<DocumentRow[]> {
+  const res = await fetch(`${API_BASE}/patients/${patientId}/documents`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(res.status, text || res.statusText);
+  }
+  return (await res.json()) as DocumentRow[];
+}
+
+export async function createDocument(
+  patientId: string | number,
+  body: { title: string; doc_type: string; content: string }
+): Promise<{ ok: boolean; doc_id?: number }> {
+  return post(`/patients/${patientId}/documents`, body);
+}
+
+export async function deleteDocument(
+  patientId: string | number,
+  docId: number
+): Promise<{ ok: boolean }> {
+  const res = await fetch(`${API_BASE}/patients/${patientId}/documents/${docId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(res.status, text || res.statusText);
+  }
+  return (await res.json()) as { ok: boolean };
+}

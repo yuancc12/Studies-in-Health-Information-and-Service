@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { API_BASE_SERVER, getAuthToken } from "@/lib/session";
+import { API_BASE_SERVER, getAuthToken, getSession } from "@/lib/session";
 import { PatientDetailClient, type PatientRow } from "./patient-client";
 
 export const metadata = { title: "個案詳情 · HealthAgent" };
@@ -88,7 +88,7 @@ export default async function PatientDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const token = await getAuthToken();
+  const [token, session] = await Promise.all([getAuthToken(), getSession()]);
 
   if (!token) {
     return <UnauthenticatedCard />;
@@ -113,5 +113,7 @@ export default async function PatientDetailPage({
     return <NotFoundCard id={id} />;
   }
 
-  return <PatientDetailClient id={id} patient={data as PatientRow} />;
+  const isSuperAdmin = session?.role === "super_admin";
+
+  return <PatientDetailClient id={id} patient={data as PatientRow} isSuperAdmin={isSuperAdmin} />;
 }

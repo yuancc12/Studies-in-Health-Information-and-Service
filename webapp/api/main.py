@@ -41,9 +41,12 @@ from routers import (  # noqa: E402
     alerts,
     auth,
     chat,
+    documents,
+    kb,
     patients,
     reminders,
     research,
+    risk,
     system,
     users,
     webhook,
@@ -95,11 +98,14 @@ app.add_middleware(
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(research.router, prefix="/api/research", tags=["research"])
 app.include_router(patients.router, prefix="/api/patients", tags=["patients"])
+app.include_router(documents.router, prefix="/api/patients", tags=["documents"])
 app.include_router(alerts.router, prefix="/api/alerts", tags=["alerts"])
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(system.router, prefix="/api/system", tags=["system"])
 app.include_router(users.router, prefix="/api/users", tags=["users"])
 app.include_router(reminders.router, prefix="/api/reminders", tags=["reminders"])
+app.include_router(kb.router, prefix="/api/kb", tags=["kb"])
+app.include_router(risk.router, prefix="/api/risk", tags=["risk"])
 app.include_router(webhook.router, prefix="/webhook", tags=["webhook"])
 
 

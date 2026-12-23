@@ -582,6 +582,45 @@ TOOLS_SCHEMA: list[dict] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_hospital_kb",
+            "description": (
+                "搜尋醫院知識庫（藥物協議、臨床指引、護理 SOP、行政規則、出院照護）。"
+                "當值班人員詢問用藥規範、護理流程、SOP、行政規定時呼叫。"
+                "回傳最相關的段落片段，每筆含來源檔名與相關分數。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "查詢關鍵字或問句（繁體中文或英文均可）"},
+                    "n_results": {"type": "integer", "default": 5, "description": "回傳筆數（1-10）"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_patient_docs",
+            "description": (
+                "搜尋特定病患的文件記錄（醫囑、檢驗報告、出院摘要、臨床筆記）。"
+                "當需要查詢某位病患的歷史文件或醫療記錄細節時呼叫。"
+                "回傳最相關的段落片段，每筆含文件標題與類型。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer", "description": "病患 ID"},
+                    "query": {"type": "string", "description": "查詢關鍵字或問句"},
+                    "n_results": {"type": "integer", "default": 4, "description": "回傳筆數（1-8）"},
+                },
+                "required": ["patient_id", "query"],
+            },
+        },
+    },
 ]
 
 
@@ -593,6 +632,24 @@ def send_line_message(patient_id: int, text: str, reason: str = "") -> dict:
     return confirm_line_push(proposal_result["proposal"], actor="staff_agent_direct")
 
 
+def search_hospital_kb(query: str, n_results: int = 5) -> list[dict]:
+    try:
+        from rag_service import search_hospital_kb as _search
+        return _search(query=query, n_results=n_results)
+    except Exception as e:
+        log.exception("search_hospital_kb failed")
+        return [{"error": str(e)}]
+
+
+def search_patient_docs(patient_id: int, query: str, n_results: int = 4) -> list[dict]:
+    try:
+        from rag_service import search_patient_docs as _search
+        return _search(patient_id=patient_id, query=query, n_results=n_results)
+    except Exception as e:
+        log.exception("search_patient_docs failed")
+        return [{"error": str(e)}]
+
+
 # ─── dispatcher ─────────────────────────────────────────────────────────────
 _READ_TOOLS = {
     "search_patients": search_patients,
@@ -600,6 +657,8 @@ _READ_TOOLS = {
     "get_recent_messages": get_recent_messages,
     "list_alerts": list_alerts,
     "get_alert_detail": get_alert_detail,
+    "search_hospital_kb": search_hospital_kb,
+    "search_patient_docs": search_patient_docs,
 }
 _WRITE_TOOLS = {
     "ack_alert": ack_alert,
