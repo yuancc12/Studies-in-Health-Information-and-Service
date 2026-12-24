@@ -92,18 +92,21 @@ def search_patients(query: str, limit: int = 10) -> list[dict]:
                 Patient.name.ilike(f"%{q}%"),
             ))
         rows = qs.order_by(Patient.patient_id).limit(limit).all()
+        pids = [p.patient_id for p in rows]
+        bound_ids = set(
+            pid for (pid,) in s.query(LineBinding.patient_id)
+            .filter(LineBinding.patient_id.in_(pids))
+            .all()
+        ) if pids else set()
         out = []
         for p in rows:
-            bound = s.query(LineBinding).filter(
-                LineBinding.patient_id == p.patient_id,
-            ).first() is not None
             out.append({
                 "patient_id": p.patient_id,
                 "patient_no": p.patient_no,
                 "name": p.name,
                 "dob": p.dob.isoformat() if p.dob else None,
                 "is_active": bool(p.is_active),
-                "line_bound": bound,
+                "line_bound": p.patient_id in bound_ids,
             })
         return out
 
