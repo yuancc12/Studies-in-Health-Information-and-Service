@@ -7,6 +7,7 @@ Auth model:
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -25,6 +26,7 @@ from agent_tools import confirm_line_push, propose_line_push  # type: ignore
 
 log = logging.getLogger("patients_router")
 router = APIRouter()
+_batch_lock = threading.Lock()
 
 
 # ─── schemas ───────────────────────────────────────────────────────────────
@@ -243,15 +245,17 @@ def patient_line_push(
 @router.post("/{patient_id}/analyze", status_code=200)
 def analyze_patient_signal(
     patient_id: int,
+    request: Request,
     user: dict = Depends(require_any_authenticated),
 ):
     """LLM-based short-term deterioration signal + contact timing."""
+    _require_patient_access(patient_id, user, request)
     try:
         from deterioration_service import analyze_patient
         return analyze_patient(patient_id)
     except Exception as exc:
         log.exception("analyze_patient_signal failed")
-        raise HTTPException(500, detail=str(exc))
+        raise HTTPException(500, detail="分析失敗，請稍後再試")
 
 
 @router.post("/batch-risk", status_code=200)
@@ -259,6 +263,15 @@ def batch_risk_all(
     user: dict = Depends(require_admin_or_above),
 ):
     """Score all active patients using age + diagnosis count; rest use medians."""
+    if not _batch_lock.acquire(blocking=False):
+        raise HTTPException(409, "批次評估進行中，請稍後再試")
+    try:
+        return _batch_risk_all_inner(user)
+    finally:
+        _batch_lock.release()
+
+
+def _batch_risk_all_inner(user: dict) -> dict:
     import sys, pathlib
     sys.path.insert(0, str(pathlib.Path(__file__).parents[3] / "browser-agent-test"))
     from risk_api import score as _score
@@ -288,6 +301,12 @@ def batch_risk_all(
             "FROM Patient p WHERE p.is_active = 1"
         )).fetchall()
 
+    try:
+        from risk_api import MODEL_CARD as _MC  # type: ignore
+        _model_version = _MC.get("name", "unknown")
+    except Exception:
+        _model_version = "unknown"
+
     counts = {"high": 0, "medium": 0, "low": 0}
     errors = 0
     processed = 0
@@ -309,6 +328,7 @@ def batch_risk_all(
                 feature_values=vals,
                 drivers=result.get("drivers", []),
                 computed_by=user.get("user_id"),
+                model_version=_model_version,
             )
             counts[result["tier"]] += 1
             processed += 1

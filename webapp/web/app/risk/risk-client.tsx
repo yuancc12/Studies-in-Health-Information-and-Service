@@ -421,7 +421,7 @@ function RiskRadarChart({ vals }: { vals: Record<string, number> }) {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-sm font-semibold text-muted-foreground">
-          風險輪廓（5 維分析）
+          風險輪廓（4 維分析）
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -612,8 +612,9 @@ export function RiskClient({
                   }
                   className="input-base"
                 />
+                <p className="text-xs text-muted-foreground mt-1">0 = 無急診紀錄（預設值，若有急診請務必填入）</p>
               </Field>
-              <Field label="年度醫療總支出（概估，台幣萬元可換算）">
+              <Field label="年度醫療總支出（美元 USD）">
                 <input
                   type="number"
                   min={0}
@@ -624,6 +625,10 @@ export function RiskClient({
                   }
                   className="input-base"
                 />
+                <p className="text-xs text-muted-foreground mt-1">MEPS 訓練資料使用美元。台幣請除以約 30（NT$130,000 ≈ USD 4,300）</p>
+                {(Number(num.TOTEXPY1) || 0) > 50000 && (
+                  <p className="text-xs text-amber-600 mt-1">⚠ 此值可能為台幣，訓練資料中位數約 USD 4,138</p>
+                )}
               </Field>
             </Section>
 

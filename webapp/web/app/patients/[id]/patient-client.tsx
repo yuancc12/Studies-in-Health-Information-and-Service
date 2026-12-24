@@ -390,7 +390,7 @@ function OverviewTab({ patient, patientId }: { patient: PatientRow; patientId: s
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-3">
-          <CardTitle className="text-base">近期惡化信號分析</CardTitle>
+          <CardTitle className="text-base">近期惡化信號分析<span className="text-xs text-muted-foreground font-normal ml-2">AI 生成 · 請以臨床判斷為準</span></CardTitle>
           <Button size="sm" variant="outline" onClick={handleAnalyze} disabled={signalLoading}>
             {signalLoading ? "分析中…" : "分析近期信號"}
           </Button>
@@ -404,6 +404,9 @@ function OverviewTab({ patient, patientId }: { patient: PatientRow; patientId: s
           )}
           {signal && (
             <div className={`rounded-lg border p-4 space-y-3 ${signalColor[signal.signal] ?? signalColor.unknown}`}>
+              {signal.error && (
+                <p className="text-xs text-destructive mb-2">分析錯誤：{signal.error}</p>
+              )}
               <div className="flex items-center gap-3 flex-wrap">
                 <span className="text-sm font-semibold">
                   信號：{signalLabel[signal.signal] ?? signal.signal}

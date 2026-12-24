@@ -202,6 +202,23 @@ def confirm_push(
     patient_id = req.proposal.get("patient_id") if isinstance(req.proposal, dict) else None
     _assert_patient_access(patient_id, user)
 
+    # Re-validate line_user_id against DB to prevent LINE user ID spoofing
+    if patient_id and isinstance(req.proposal, dict):
+        claimed_line_id = req.proposal.get("line_user_id")
+        if claimed_line_id:
+            from db import LineBinding, session_scope  # type: ignore
+            with session_scope() as s:
+                binding = s.query(LineBinding).filter(
+                    LineBinding.patient_id == patient_id
+                ).first()
+            db_line_id = binding.line_user_id if binding else None
+            if db_line_id != claimed_line_id:
+                log.warning(
+                    "chat.confirm_push line_user_id mismatch user_id=%s patient_id=%s",
+                    user["user_id"], patient_id,
+                )
+                raise HTTPException(403, "LINE binding mismatch")
+
     actor = req.actor or f"user:{user['user_id']}:{user['username']}"
     result = confirm_line_push(req.proposal, actor=actor)
     if not result.get("ok"):

@@ -12,10 +12,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from dependencies.auth import require_any_authenticated
+from dependencies.auth import get_current_user, is_admin_or_above, require_any_authenticated
+from services import db_service as _db_service
 from services import risk_service
 
 log = logging.getLogger("risk_router")
@@ -64,7 +65,7 @@ def get_risk_summary(
                         ORDER BY prs.created_at DESC),
                        'unassessed'
                    ) as tier
-            FROM dbo.Patients p
+            FROM dbo.Patient p
             WHERE p.is_active = 1
         ) t
         GROUP BY tier
@@ -75,7 +76,7 @@ def get_risk_summary(
             rows = conn.execute(sql).fetchall()
     except Exception as exc:
         log.exception("risk summary query failed")
-        raise HTTPException(500, detail=f"Database error: {exc}")
+        raise HTTPException(500, detail="風險統計查詢失敗")
 
     counts: dict[str, int] = {"high": 0, "medium": 0, "low": 0, "unassessed": 0}
     for row in rows:
@@ -109,7 +110,7 @@ def compute_score(
         raise HTTPException(422, detail=f"Invalid sensitivity or missing threshold: {exc}")
     except Exception as exc:
         log.exception("score computation failed")
-        raise HTTPException(500, detail=str(exc))
+        raise HTTPException(500, detail="評分計算失敗")
 
 
 # ── Patient-scoped risk endpoints ────────────────────────────────────────────
@@ -123,8 +124,13 @@ class PatientScoreRequest(BaseModel):
 def compute_patient_risk(
     patient_id: int,
     req: PatientScoreRequest,
-    user: dict[str, Any] = Depends(require_any_authenticated),
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict:
+    if not is_admin_or_above(user):
+        owner = _db_service.get_patient_assigned_user(patient_id)
+        if owner is None or owner != user["user_id"]:
+            raise HTTPException(403, "You are not assigned to this patient")
     if not _LOADED:
         raise HTTPException(503, detail="Risk model not loaded.")
     try:
@@ -133,7 +139,7 @@ def compute_patient_risk(
         raise HTTPException(422, detail=f"Invalid sensitivity or missing threshold: {exc}")
     except Exception as exc:
         log.exception("patient risk score computation failed")
-        raise HTTPException(500, detail=str(exc))
+        raise HTTPException(500, detail="評分計算失敗")
 
     try:
         saved = risk_service.save_patient_risk(
@@ -144,10 +150,11 @@ def compute_patient_risk(
             feature_values=req.values,
             drivers=result.get("drivers", []),
             computed_by=user.get("user_id"),
+            model_version=_MODEL_CARD.get("name", "unknown"),
         )
     except Exception as exc:
         log.exception("failed to persist patient risk score")
-        raise HTTPException(500, detail=f"Score computed but save failed: {exc}")
+        raise HTTPException(500, detail="評分已計算但儲存失敗，請稍後再試")
 
     return {**result, "score_id": saved["score_id"], "created_at": saved["created_at"]}
 
@@ -232,7 +239,7 @@ def explain_risk(
         raise HTTPException(422, detail=f"Invalid sensitivity or missing threshold: {exc}")
     except Exception as exc:
         log.exception("score_xai failed")
-        raise HTTPException(500, detail=str(exc))
+        raise HTTPException(500, detail="評分計算失敗")
 
     result["explanation"] = _generate_xai_explanation(req.values, result)
     return result
@@ -241,7 +248,12 @@ def explain_risk(
 @patient_risk_router.get("/{patient_id}/risk")
 def get_patient_risk_history(
     patient_id: int,
+    request: Request,
     limit: int = 20,
-    user: dict[str, Any] = Depends(require_any_authenticated),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> list:
+    if not is_admin_or_above(user):
+        owner = _db_service.get_patient_assigned_user(patient_id)
+        if owner is None or owner != user["user_id"]:
+            raise HTTPException(403, "You are not assigned to this patient")
     return risk_service.get_patient_risk_history(patient_id, limit=min(limit, 100))

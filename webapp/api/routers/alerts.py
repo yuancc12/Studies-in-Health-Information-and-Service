@@ -106,7 +106,7 @@ def ack(
         )
         raise HTTPException(403, "You are not assigned to this patient")
 
-    actor = req.actor or f"user:{user['user_id']}:{user['username']}"
+    actor = f"user:{user['user_id']}:{user.get('username', '')}"
     result = db_service.ack_alert(alert_id=alert_id, notes=req.notes, actor=actor)
     if not result.get("ok"):
         raise HTTPException(400, result.get("error", "ack failed"))

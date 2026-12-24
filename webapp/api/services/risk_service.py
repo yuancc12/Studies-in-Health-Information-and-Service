@@ -23,6 +23,7 @@ def save_patient_risk(
     feature_values: dict,
     drivers: list,
     computed_by: int | None = None,
+    model_version: str = "unknown",
 ) -> dict[str, Any]:
     fv_json = json.dumps(feature_values)
     dr_json = json.dumps(drivers)
@@ -30,9 +31,9 @@ def save_patient_risk(
         row = conn.execute(
             text(
                 "INSERT INTO PatientRiskScore "
-                "(patient_id, computed_by, risk_score, tier, sensitivity, feature_values, drivers) "
+                "(patient_id, computed_by, risk_score, tier, sensitivity, feature_values, drivers, model_version) "
                 "OUTPUT INSERTED.score_id, INSERTED.created_at "
-                "VALUES (:pid, :by, :rs, :tier, :sens, :fv, :dr)"
+                "VALUES (:pid, :by, :rs, :tier, :sens, :fv, :dr, :mv)"
             ),
             {
                 "pid": patient_id,
@@ -42,6 +43,7 @@ def save_patient_risk(
                 "sens": sensitivity,
                 "fv": fv_json,
                 "dr": dr_json,
+                "mv": model_version,
             },
         ).fetchone()
     return {"score_id": row[0], "created_at": str(row[1])}

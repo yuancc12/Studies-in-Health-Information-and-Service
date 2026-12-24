@@ -38,13 +38,16 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 # ─── JWT ────────────────────────────────────────────────────────────────────
+_JWT_SECRET: str = os.getenv("JWT_SECRET_KEY", "").strip()
+if not _JWT_SECRET:
+    raise RuntimeError(
+        "JWT_SECRET_KEY environment variable is not set. "
+        "Set it in .env before starting the server."
+    )
+
+
 def _secret() -> str:
-    key = os.getenv("JWT_SECRET_KEY", "").strip()
-    if not key:
-        # Keep dev-friendly, but SHOUT in the logs.
-        log.warning("JWT_SECRET_KEY not set — using insecure default (dev only!)")
-        return "insecure-dev-only-change-me"
-    return key
+    return _JWT_SECRET
 
 
 def _algorithm() -> str:

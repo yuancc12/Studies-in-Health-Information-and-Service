@@ -67,6 +67,7 @@ export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const [riskSummary, setRiskSummary] = useState<RiskSummary | null>(null);
   const [batchLoading, setBatchLoading] = useState(false);
   const [batchResult, setBatchResult] = useState<BatchRiskResult | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
 
   const fetchRiskSummary = () =>
     fetch("/api/proxy/risk/summary", { cache: "no-store" })
@@ -79,12 +80,13 @@ export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   async function handleBatchRisk() {
     setBatchLoading(true);
     setBatchResult(null);
+    setBatchError(null);
     try {
       const r = await batchRisk();
       setBatchResult(r);
       await fetchRiskSummary();
-    } catch {
-      // silent — backend errors show in network tab
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "批次評估失敗，請稍後再試");
     } finally {
       setBatchLoading(false);
     }
@@ -244,6 +246,9 @@ export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                   已完成 {batchResult.processed} 位 — 高風險 {batchResult.high}、中風險 {batchResult.medium}、低風險 {batchResult.low}
                   {batchResult.errors > 0 && <span className="text-amber-600">（{batchResult.errors} 筆失敗）</span>}
                 </span>
+              )}
+              {batchError && !batchLoading && (
+                <span className="text-sm text-destructive ml-2">{batchError}</span>
               )}
             </div>
           )}

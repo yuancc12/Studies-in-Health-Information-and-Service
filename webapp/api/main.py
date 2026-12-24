@@ -36,6 +36,10 @@ load_dotenv(_LEGACY / ".env", override=False)  # fall back to legacy .env
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from slowapi import _rate_limit_exceeded_handler  # noqa: E402
+from slowapi.errors import RateLimitExceeded  # noqa: E402
+from slowapi.middleware import SlowAPIMiddleware  # noqa: E402
+from dependencies.rate_limit import limiter  # noqa: E402
 
 from routers import (  # noqa: E402
     alerts,
@@ -79,6 +83,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 # ── CORS: allow the Next.js dev server + any explicit extras from env ─────
 _default_origins = [
@@ -90,8 +97,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_default_origins + _extra,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
 )
 
 
@@ -119,7 +126,6 @@ def root() -> dict:
         "service": "HealthAgent API",
         "status": "running",
         "docs": "/docs",
-        "legacy_path": str(_LEGACY),
     }
 
 
