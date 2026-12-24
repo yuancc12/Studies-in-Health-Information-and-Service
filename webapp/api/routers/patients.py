@@ -16,6 +16,7 @@ from dependencies.auth import (
     get_current_user,
     is_admin_or_above,
     require_admin_or_above,
+    require_any_authenticated,
 )
 from services import db_service
 
@@ -237,3 +238,17 @@ def patient_line_push(
     if not ok:
         raise HTTPException(400, result.get("error", "push failed"))
     return {"ok": True, "detail": result.get("detail", "sent")}
+
+
+@router.post("/{patient_id}/analyze", status_code=200)
+def analyze_patient_signal(
+    patient_id: int,
+    user: dict = Depends(require_any_authenticated),
+):
+    """LLM-based short-term deterioration signal + contact timing."""
+    try:
+        from deterioration_service import analyze_patient
+        return analyze_patient(patient_id)
+    except Exception as exc:
+        log.exception("analyze_patient_signal failed")
+        raise HTTPException(500, detail=str(exc))

@@ -73,7 +73,7 @@ export function TabsTrigger({
       className={cn(
         "rounded-lg px-4 py-1.5 text-sm font-semibold transition-all",
         active
-          ? "bg-gradient-to-br from-navy-600 to-navy-500 text-white shadow-soft"
+          ? "bg-primary text-primary-foreground shadow-sm"
           : "text-muted-foreground hover:text-foreground",
         className
       )}

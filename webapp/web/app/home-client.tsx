@@ -58,8 +58,18 @@ const INITIAL: RunState = {
   error: null,
 };
 
+interface RiskSummary { high: number; medium: number; low: number; unassessed: number; total: number }
+
 export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const [task, setTask] = useState("");
+  const [riskSummary, setRiskSummary] = useState<RiskSummary | null>(null);
+
+  useEffect(() => {
+    fetch("/api/proxy/risk/summary", { cache: "no-store" })
+      .then((r) => r.ok ? r.json() as Promise<RiskSummary> : null)
+      .then((d) => { if (d) setRiskSummary(d); })
+      .catch(() => null);
+  }, []);
   const [run, setRun] = useState<RunState>(INITIAL);
   const closeRef = useRef<(() => void) | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -183,6 +193,23 @@ export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
         <Badge variant="navy">模型 · {DEFAULT_MODEL}</Badge>
         <Badge variant="outline">API · localhost:8000</Badge>
       </div>
+
+      {riskSummary && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: "高風險", count: riskSummary.high, color: "border-red-200 bg-red-50 text-red-700" },
+            { label: "中風險", count: riskSummary.medium, color: "border-amber-200 bg-amber-50 text-amber-700" },
+            { label: "低風險", count: riskSummary.low, color: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+            { label: "未評估", count: riskSummary.unassessed, color: "border-gray-200 bg-gray-50 text-gray-500" },
+          ].map(({ label, count, color }) => (
+            <div key={label} className={`rounded-xl border px-4 py-3 ${color}`}>
+              <div className="text-xs font-semibold uppercase tracking-wider opacity-70">{label}</div>
+              <div className="mt-1 text-3xl font-extrabold tabular-nums">{count}</div>
+              <div className="mt-0.5 text-xs opacity-60">共 {riskSummary.total} 位在管</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <Tabs defaultValue="assistant">
         <TabsList>

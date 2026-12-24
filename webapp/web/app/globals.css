@@ -4,26 +4,27 @@
 
 @layer base {
   :root {
-    --background: 210 40% 98%;
-    --foreground: 222 47% 11%;
+    /* ── Clinical HIS palette — warm, gentle, professional ── */
+    --background: 150 8% 96%;         /* very slightly warm, natural off-white */
+    --foreground: 215 25% 18%;        /* charcoal, not pure black */
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 215 25% 18%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
-    --primary: 224 76% 33%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 222 47% 11%;
-    --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 47%;
-    --accent: 43 96% 56%;
-    --accent-foreground: 222 47% 11%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214 32% 91%;
-    --input: 214 32% 91%;
-    --ring: 224 76% 33%;
-    --radius: 0.85rem;
+    --popover-foreground: 215 25% 18%;
+    --primary: 148 36% 38%;           /* 柔墨綠 sage-green — #3e845f */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 150 14% 93%;
+    --secondary-foreground: 150 20% 20%;
+    --muted: 150 14% 93%;
+    --muted-foreground: 150 8% 48%;
+    --accent: 160 45% 38%;            /* sage green — calm clinical highlight */
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 62% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 150 12% 89%;
+    --input: 150 12% 89%;
+    --ring: 148 36% 38%;
+    --radius: 0.45rem;                /* tighter radius — clinical, not consumer-app */
   }
 
   * {
@@ -33,28 +34,36 @@
   html,
   body {
     @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv11", "ss01", "ss03";
   }
 }
 
 @layer components {
   .input-base {
-    @apply w-full rounded-lg border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0 disabled:opacity-50;
+    @apply w-full rounded border border-input bg-white px-3 py-2 text-sm shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0 disabled:opacity-50;
   }
 }
 
+@keyframes mtnDrift {
+  0%, 100% { transform: translateX(0px); }
+  50%       { transform: translateX(-32px); }
+}
+
 @layer utilities {
+  .animate-mtn-far  { animation: mtnDrift 18s ease-in-out infinite; }
+  .animate-mtn-mid  { animation: mtnDrift 12s ease-in-out infinite; animation-delay: -5s; }
+  .animate-mtn-near { animation: mtnDrift 7s  ease-in-out infinite; animation-delay: -2s; }
+
   .hero-gradient {
-    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #fbbf24 100%);
+    background: linear-gradient(135deg, #142e20 0%, #1a3d2a 60%, #245c3c 100%);
   }
   .plan-gradient {
-    background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+    background: linear-gradient(135deg, #f0fafb 0%, #d6eef3 100%);
   }
   .result-gradient {
-    background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+    background: linear-gradient(135deg, #f0fdf8 0%, #d1f5e8 100%);
   }
   .sidebar-gradient {
-    background: linear-gradient(180deg, #0f172a 0%, #1e3a8a 100%);
+    background: linear-gradient(180deg, #142e20 0%, #1a3d2a 100%);
   }
   .text-balance {
     text-wrap: balance;

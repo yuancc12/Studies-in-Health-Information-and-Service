@@ -125,25 +125,26 @@ def list_patients(
             b.patient_id for b in s.query(LineBinding).all()
         }
 
-        # The ORM `Patient` model doesn't declare assigned_user_id yet (the
-        # schema migration is being added by a parallel agent). Pull the
-        # assignment map with a raw query so we can filter + expose it.
         assign_rows = s.execute(
-            text("SELECT patient_id, assigned_user_id FROM Patient")
+            text("""
+                SELECT p.patient_id, p.assigned_user_id,
+                       COALESCE(u.display_name, u.username) AS assigned_display_name
+                FROM Patient p
+                LEFT JOIN Users u ON u.user_id = p.assigned_user_id
+            """)
         ).all()
-        assign_map = {
-            int(r._mapping["patient_id"]): (
-                int(r._mapping["assigned_user_id"])
-                if r._mapping["assigned_user_id"] is not None
-                else None
-            )
+        assign_map: dict[int, dict] = {
+            int(r._mapping["patient_id"]): {
+                "user_id": int(r._mapping["assigned_user_id"]) if r._mapping["assigned_user_id"] is not None else None,
+                "display_name": r._mapping["assigned_display_name"],
+            }
             for r in assign_rows
         }
 
         out: list[dict] = []
         for p in rows:
-            owner = assign_map.get(p.patient_id)
-            if assigned_user_id is not None and owner != assigned_user_id:
+            owner = assign_map.get(p.patient_id, {"user_id": None, "display_name": None})
+            if assigned_user_id is not None and owner["user_id"] != assigned_user_id:
                 continue
             out.append({
                 "patient_id": p.patient_id,
@@ -154,7 +155,8 @@ def list_patients(
                 "phone": p.phone,
                 "is_active": bool(p.is_active),
                 "line_bound": p.patient_id in binding_ids,
-                "assigned_user_id": owner,
+                "assigned_user_id": owner["user_id"],
+                "assigned_display_name": owner["display_name"],
                 "created_at": p.created_at.isoformat() if p.created_at else None,
             })
         return out

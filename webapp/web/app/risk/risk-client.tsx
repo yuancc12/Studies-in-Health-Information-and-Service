@@ -5,7 +5,29 @@ import { AlertCircle, Info, Stethoscope, User } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { computeRisk, type ScoreResponse } from "@/lib/api";
+import {
+  computeRisk,
+  explainRisk,
+  type ScoreResponse,
+  type ExplainResponse,
+  type FeatureContribution,
+  type XaiExplanation,
+} from "@/lib/api";
+import {
+  RadarChart,
+  Radar,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Cell,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip as ChartTooltip,
+} from "recharts";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -400,6 +422,61 @@ function PatientResult({
   );
 }
 
+// ─── Radar chart ─────────────────────────────────────────────────────────────
+
+function buildRadarData(vals: Record<string, number>) {
+  const util = Math.min(
+    ((Math.min(vals.ERTOTY1 / 8, 1) +
+      Math.min(vals.OBTOTVY1 / 20, 1) +
+      Math.min(vals.RXTOTY1 / 25, 1) +
+      Math.min(vals.TOTEXPY1 / 20000, 1)) / 4) * 100, 100,
+  );
+  const burden = Math.min(((vals.N_CHRONIC ?? 0) / 6) * 100, 100);
+  const inscoRisk = vals.INSCOVY1 === 3 ? 1 : vals.INSCOVY1 === 2 ? 0.5 : 0;
+  const socio = Math.min((((5 - vals.POVCATY1) / 4 + inscoRisk) / 2) * 100, 100);
+  const demo = Math.min((vals.AGEY1X / 80) * 100, 100);
+  const health = Math.min(((vals.RTHLTH1 - 1) / 4) * 100, 100);
+  return [
+    { axis: "就醫強度", value: Math.round(util) },
+    { axis: "慢性病負擔", value: Math.round(burden) },
+    { axis: "社經因素", value: Math.round(socio) },
+    { axis: "人口特徵", value: Math.round(demo) },
+    { axis: "自評健康", value: Math.round(health) },
+  ];
+}
+
+function RiskRadarChart({ vals }: { vals: Record<string, number> }) {
+  const data = buildRadarData(vals);
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-semibold text-muted-foreground">
+          風險輪廓（5 維分析）
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ResponsiveContainer width="100%" height={260}>
+          <RadarChart data={data} margin={{ top: 10, right: 30, bottom: 10, left: 30 }}>
+            <PolarGrid />
+            <PolarAngleAxis dataKey="axis" tick={{ fontSize: 12 }} />
+            <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
+            <Radar dataKey="value" stroke="#1e40af" fill="#2563eb" fillOpacity={0.3} />
+            <ChartTooltip formatter={(v: unknown) => [`${String(v)}`, "風險分數"]} />
+          </RadarChart>
+        </ResponsiveContainer>
+        <div className="mt-2 grid grid-cols-5 gap-1 text-center text-[10px]">
+          {data.map((d) => (
+            <div key={d.axis}>
+              <div className="font-bold text-foreground">{d.value}</div>
+              <div className="text-muted-foreground">{d.axis}</div>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function RiskClient({
@@ -435,6 +512,9 @@ export function RiskClient({
   const [result, setResult] = useState<ScoreResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [xai, setXai] = useState<ExplainResponse | null>(null);
+  const [xaiLoading, setXaiLoading] = useState(false);
+  const [xaiError, setXaiError] = useState<string | null>(null);
 
   if (!mc) {
     return (
@@ -488,6 +568,22 @@ export function RiskClient({
     setSensitivity(0.8);
     setResult(null);
     setError(null);
+    setXai(null);
+    setXaiError(null);
+  }
+
+  async function handleExplain() {
+    setXaiLoading(true);
+    setXaiError(null);
+    try {
+      const vals = buildValues();
+      const r = await explainRisk(vals, sensitivity);
+      setXai(r);
+    } catch (err) {
+      setXaiError(err instanceof Error ? err.message : "AI 解釋失敗，請稍後再試");
+    } finally {
+      setXaiLoading(false);
+    }
   }
 
   const computedVals = buildValues();
@@ -678,15 +774,27 @@ export function RiskClient({
             <div className="grid grid-cols-2 gap-3 text-xs text-muted-foreground sm:grid-cols-3">
               <div>
                 <div className="font-semibold text-foreground">AUC（訓練集 CV）</div>
-                <div>{(mc.cv_auc_mean * 100).toFixed(1)}%</div>
+                <div className="text-base font-mono font-bold text-foreground">{(mc.cv_auc_mean * 100).toFixed(1)}%</div>
+                <div className="mt-0.5 leading-snug">
+                  模型辨別高低風險的能力（訓練期）。<br />
+                  50% = 瞎猜，100% = 完美；75% 表示每 100 對比較中，能正確判斷約 75 對。
+                </div>
               </div>
               <div>
                 <div className="font-semibold text-foreground">AUC（保留測試集）</div>
-                <div>{(mc.holdout_auc * 100).toFixed(1)}%</div>
+                <div className="text-base font-mono font-bold text-foreground">{(mc.holdout_auc * 100).toFixed(1)}%</div>
+                <div className="mt-0.5 leading-snug">
+                  用訓練時完全未見過的資料驗證。<br />
+                  與 CV 接近代表模型穩定；{">"}70% 為臨床決策支援的常用門檻。
+                </div>
               </div>
               <div>
                 <div className="font-semibold text-foreground">基礎住院率</div>
-                <div>{(mc.event_rate * 100).toFixed(1)}%</div>
+                <div className="text-base font-mono font-bold text-foreground">{(mc.event_rate * 100).toFixed(1)}%</div>
+                <div className="mt-0.5 leading-snug">
+                  訓練族群（MEPS 慢性病患）中有 {(mc.event_rate * 100).toFixed(1)}% 在 12 個月內住院。<br />
+                  病患預測值若遠高於此，代表風險顯著高於平均。
+                </div>
               </div>
             </div>
           </CardContent>
@@ -710,8 +818,20 @@ export function RiskClient({
               />
             </div>
 
+            {viewMode === "clinician" && (
+              <RiskRadarChart vals={computedVals} />
+            )}
+
             {viewMode === "clinician" ? (
-              <ClinicianResult result={result} mc={mc} />
+              <>
+                <ClinicianResult result={result} mc={mc} />
+                <XaiSection
+                  xai={xai}
+                  xaiLoading={xaiLoading}
+                  xaiError={xaiError}
+                  onExplain={handleExplain}
+                />
+              </>
             ) : (
               <PatientResult result={result} mc={mc} vals={computedVals} />
             )}
@@ -810,5 +930,185 @@ function ViewBtn({
       {icon}
       {label}
     </button>
+  );
+}
+
+// ─── XAI components ───────────────────────────────────────────────────────────
+
+function XaiSection({
+  xai,
+  xaiLoading,
+  xaiError,
+  onExplain,
+}: {
+  xai: ExplainResponse | null;
+  xaiLoading: boolean;
+  xaiError: string | null;
+  onExplain: () => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <Button
+        type="button"
+        variant="outline"
+        onClick={onExplain}
+        disabled={xaiLoading}
+        className="w-full"
+      >
+        {xaiLoading ? "AI 分析中…" : xai ? "重新 AI 解釋" : "AI 解釋（可解釋性 AI）"}
+      </Button>
+
+      {xaiError && (
+        <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {xaiError}
+        </div>
+      )}
+
+      {xai && (
+        <>
+          <XaiContribChart contributions={xai.all_contributions} />
+          {xai.explanation?.error ? (
+            <div className="text-xs text-muted-foreground px-1">
+              LLM 敘述不可用：{xai.explanation.error}
+            </div>
+          ) : (
+            <XaiNarrativePanel explanation={xai.explanation} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function XaiContribChart({ contributions }: { contributions: FeatureContribution[] }) {
+  const sorted = [...contributions].sort((a, b) => b.contribution - a.contribution);
+  const absMax = Math.max(...sorted.map((c) => Math.abs(c.contribution)), 0.01);
+  const domain: [number, number] = [-(absMax * 1.15), absMax * 1.15];
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-semibold text-muted-foreground">
+          各因素對住院風險的影響（共 16 項）
+        </CardTitle>
+        <p className="text-xs text-muted-foreground leading-relaxed mt-1">
+          每條橫條代表一個因素對這位病患住院風險的「推力」。
+          <span className="text-red-600 font-medium"> 紅色往右</span> = 該因素讓風險升高；
+          <span className="text-emerald-600 font-medium"> 綠色往左</span> = 該因素有保護作用、降低風險。
+          橫條越長代表影響越大。將滑鼠移到橫條上可看到病患的實際值與族群中位數。
+        </p>
+      </CardHeader>
+      <CardContent>
+        <ResponsiveContainer width="100%" height={440}>
+          <BarChart
+            layout="vertical"
+            data={sorted}
+            margin={{ top: 4, right: 24, bottom: 4, left: 4 }}
+          >
+            <XAxis
+              type="number"
+              domain={domain}
+              tickFormatter={(v: number) => v.toFixed(2)}
+              tick={{ fontSize: 10 }}
+            />
+            <YAxis
+              type="category"
+              dataKey="label"
+              width={118}
+              tick={{ fontSize: 11 }}
+            />
+            <ReferenceLine x={0} stroke="#9ca3af" strokeWidth={1.5} />
+            <ChartTooltip
+              content={({ active, payload }) => {
+                if (!active || !payload?.length) return null;
+                const item = payload[0].payload as FeatureContribution;
+                return (
+                  <div className="rounded border bg-background p-2 text-xs shadow">
+                    <div className="mb-1 font-semibold">{item.label}</div>
+                    <div>貢獻值：{item.contribution.toFixed(4)}</div>
+                    <div>病患值：{item.value}</div>
+                    <div>隊列中位數：{item.median}</div>
+                  </div>
+                );
+              }}
+            />
+            <Bar dataKey="contribution" radius={2} isAnimationActive={false}>
+              {sorted.map((entry, i) => (
+                <Cell
+                  key={i}
+                  fill={entry.contribution >= 0 ? "#ef4444" : "#10b981"}
+                />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </CardContent>
+    </Card>
+  );
+}
+
+function XaiNarrativePanel({ explanation }: { explanation: XaiExplanation }) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-semibold text-muted-foreground">
+          AI 臨床解釋
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 text-sm">
+        {explanation.summary && (
+          <div className="rounded-lg bg-muted px-4 py-3 font-semibold text-foreground">
+            {explanation.summary}
+          </div>
+        )}
+
+        {explanation.risk_drivers.length > 0 && (
+          <div>
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-red-600">
+              升高風險的因子
+            </div>
+            <ul className="space-y-1">
+              {explanation.risk_drivers.map((d, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className="mt-0.5 shrink-0 text-red-500">▲</span>
+                  <span>{d}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {explanation.protective_factors.length > 0 && (
+          <div>
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-600">
+              保護因子
+            </div>
+            <ul className="space-y-1">
+              {explanation.protective_factors.map((f, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className="mt-0.5 shrink-0 text-emerald-500">▼</span>
+                  <span>{f}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {explanation.recommendation && (
+          <div className="rounded-lg border border-blue-100 bg-blue-50 p-3">
+            <div className="mb-1 text-xs font-semibold text-blue-700">健康管理師建議行動</div>
+            <div className="text-blue-900">{explanation.recommendation}</div>
+          </div>
+        )}
+
+        {explanation.patient_friendly && (
+          <div className="rounded-lg border border-amber-100 bg-amber-50 p-3">
+            <div className="mb-1 text-xs font-semibold text-amber-700">病患白話說明</div>
+            <div className="text-amber-900">{explanation.patient_friendly}</div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

@@ -24,7 +24,7 @@ from typing import Any, AsyncIterator
 log = logging.getLogger("research_pipeline")
 
 _OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-_DEFAULT_MODEL = os.getenv("RESEARCH_MODEL", "").strip() or "gpt-4o"
+_DEFAULT_MODEL = os.getenv("RESEARCH_MODEL", "").strip() or "gpt-6-luna"
 _DEFAULT_MAX_STEPS = int(os.getenv("RESEARCH_MAX_STEPS", "25"))
 
 
@@ -86,7 +86,12 @@ def get_session(sid: str) -> ResearchSession | None:
 
 
 # ─── pipeline ───────────────────────────────────────────────────────────────
-def start_research(task: str, model: str | None = None, max_steps: int | None = None) -> str:
+def start_research(
+    task: str,
+    model: str | None = None,
+    max_steps: int | None = None,
+    created_by: int | None = None,
+) -> str:
     """Kick off a research run. Returns the session_id."""
     if not task or not task.strip():
         raise ValueError("task must be non-empty")

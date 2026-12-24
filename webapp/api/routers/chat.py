@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 # Legacy — made importable via sys.path shim in main.py
 import staff_chat  # type: ignore
-from agent_tools import confirm_line_push  # type: ignore
+from agent_tools import confirm_line_push, set_actor_context  # type: ignore
 
 from dependencies.auth import get_current_user, is_admin_or_above
 from services import db_service
@@ -86,10 +86,14 @@ async def staff_chat_turn(
     state = _FakeState()
     orig_session_state = getattr(staff_chat.st, "session_state", None)
     staff_chat.st.session_state = state  # type: ignore[attr-defined]
+    uid = user["user_id"]
+
+    def _run_with_context():
+        set_actor_context(uid)
+        return staff_chat._run_agent_turn(req.message.strip(), list(req.history))
+
     try:
-        final, history, trace = await asyncio.to_thread(
-            staff_chat._run_agent_turn, req.message.strip(), list(req.history),
-        )
+        final, history, trace = await asyncio.to_thread(_run_with_context)
     finally:
         if orig_session_state is not None:
             staff_chat.st.session_state = orig_session_state  # type: ignore[attr-defined]

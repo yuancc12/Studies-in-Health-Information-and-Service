@@ -12,7 +12,7 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: ["var(--font-inter)", "ui-sans-serif", "system-ui"],
-        display: ["var(--font-space-grotesk)", "ui-sans-serif", "system-ui"],
+        display: ["var(--font-inter)", "ui-sans-serif", "system-ui"],
       },
       colors: {
         border: "hsl(var(--border))",
@@ -49,12 +49,12 @@ const config: Config = {
           foreground: "hsl(var(--destructive-foreground))",
         },
         navy: {
-          900: "#0f172a",
-          800: "#1e293b",
-          700: "#1e3a8a",
-          600: "#1e40af",
-          500: "#2563eb",
-          400: "#60a5fa",
+          900: "#0d2318",
+          800: "#142e20",
+          700: "#1a3d2a",
+          600: "#245c3c",
+          500: "#2d7a4f",
+          400: "#4a9e6e",
         },
         gold: {
           600: "#d97706",
@@ -71,10 +71,10 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       boxShadow: {
-        soft: "0 10px 30px -10px rgba(30, 58, 138, 0.18)",
+        soft: "0 10px 30px -10px rgba(36, 92, 60, 0.18)",
         premium:
-          "0 25px 60px -15px rgba(30, 58, 138, 0.35), 0 0 0 1px rgba(30, 58, 138, 0.06)",
-        gold: "0 15px 35px -8px rgba(217, 119, 6, 0.35)",
+          "0 25px 60px -15px rgba(36, 92, 60, 0.30), 0 0 0 1px rgba(36, 92, 60, 0.06)",
+        gold: "0 15px 35px -8px rgba(36, 92, 60, 0.20)",
       },
       keyframes: {
         float: {
@@ -86,8 +86,8 @@ const config: Config = {
           "50%": { opacity: "0.35" },
         },
         shimmer: {
-          "0%,100%": { boxShadow: "0 0 0 0 rgba(30,58,138,0.4)" },
-          "50%": { boxShadow: "0 0 0 10px rgba(30,58,138,0)" },
+          "0%,100%": { boxShadow: "0 0 0 0 rgba(36,92,60,0.4)" },
+          "50%": { boxShadow: "0 0 0 10px rgba(36,92,60,0)" },
         },
         slideIn: {
           from: { opacity: "0", transform: "translateY(6px)" },

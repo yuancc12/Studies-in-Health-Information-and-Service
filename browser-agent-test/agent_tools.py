@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -33,6 +34,20 @@ from db import (
 )
 
 log = logging.getLogger("agent_tools")
+
+# ─── Per-thread actor context ───────────────────────────────────────────────
+# Set by the FastAPI router before dispatching into an agent thread so the
+# tool layer can record who triggered the action without trusting the LLM.
+_actor_local = threading.local()
+
+
+def set_actor_context(user_id: int) -> None:
+    _actor_local.user_id = user_id
+
+
+def _get_actor_user_id() -> int | None:
+    return getattr(_actor_local, "user_id", None)
+
 
 LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip()
 
@@ -116,6 +131,24 @@ def get_patient_summary(patient_id: int) -> dict:
         reminder_active = s.query(Reminder).filter(
             Reminder.patient_id == patient_id, Reminder.active == True,  # noqa: E712
         ).count()
+        asgn = s.execute(
+            sql_text("""
+                SELECT p.assigned_user_id,
+                       COALESCE(u.display_name, u.username) AS assigned_display_name
+                FROM Patient p
+                LEFT JOIN Users u ON u.user_id = p.assigned_user_id
+                WHERE p.patient_id = :pid
+            """),
+            {"pid": patient_id},
+        ).first()
+        assigned_user_id = None
+        assigned_display_name = None
+        if asgn:
+            uid = asgn._mapping.get("assigned_user_id")
+            if uid is not None:
+                assigned_user_id = int(uid)
+                assigned_display_name = asgn._mapping.get("assigned_display_name")
+
         return {
             "patient_id": p.patient_id,
             "patient_no": p.patient_no,
@@ -130,6 +163,8 @@ def get_patient_summary(patient_id: int) -> dict:
             "alerts_total": alert_total,
             "reminders_active": reminder_active,
             "last_message_at": last_msg.created_at.isoformat() if last_msg else None,
+            "assigned_user_id": assigned_user_id,
+            "assigned_display_name": assigned_display_name,
         }
 
 
@@ -621,6 +656,78 @@ TOOLS_SCHEMA: list[dict] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_patient_risk",
+            "description": (
+                "查詢病患最近一次的住院風險評估結果（風險分數、風險等級、主要驅動因子）。"
+                "當值班人員詢問病患的住院風險、風險分層、ML 評分時呼叫。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer", "description": "病患 ID"},
+                },
+                "required": ["patient_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_patient_diagnoses",
+            "description": (
+                "查詢病患的 ICD-10 診斷紀錄（病名、診斷類型、發病日期、備注）。"
+                "當值班人員詢問病患有哪些診斷、慢性病、疾病史或 ICD 碼時呼叫。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_id": {"type": "integer", "description": "病患 ID"},
+                },
+                "required": ["patient_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_research",
+            "description": (
+                "啟動研究代理（Planner→Analyst）深入研究健康管理問題。"
+                "適合需要查詢最新指引、藥物交互作用、轉介流程、政策補助、衛教資訊等複雜問題。"
+                "Agent 會先擬定查詢策略，再彙整成專業報告回傳（約 5-15 秒）。"
+                "當值班人員說「查查看」、「幫我研究」、「有什麼最新資訊」時呼叫。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string", "description": "要研究的健康管理問題（繁體中文，越具體越好）"},
+                },
+                "required": ["task"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_alert_autopilot",
+            "description": (
+                "將一筆預警交給 Alert Autopilot Agent 自主處理。"
+                "當值班人員說「讓 Agent 處理這筆預警」、「自動處置 alert XXXX」時呼叫。"
+                "Autopilot 會讀病患資料、判斷嚴重度並採取行動（warning 可送 LINE，urgent 只蒐集資訊供人工介入）。"
+                "回傳 action_id 可供後續追蹤。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "alert_id": {"type": "integer", "description": "要交給 Autopilot 處理的預警 ID"},
+                },
+                "required": ["alert_id"],
+            },
+        },
+    },
 ]
 
 
@@ -650,6 +757,112 @@ def search_patient_docs(patient_id: int, query: str, n_results: int = 4) -> list
         return [{"error": str(e)}]
 
 
+def get_patient_risk(patient_id: int) -> dict:
+    """Get the most recent hospitalization risk score for a patient."""
+    try:
+        import json as _json
+        with session_scope() as s:
+            row = s.execute(
+                sql_text(
+                    "SELECT TOP 1 score_id, risk_score, tier, sensitivity, drivers, created_at "
+                    "FROM PatientRiskScore "
+                    "WHERE patient_id = :pid "
+                    "ORDER BY created_at DESC"
+                ),
+                {"pid": patient_id},
+            ).first()
+        if row is None:
+            return {"patient_id": patient_id, "risk_score": None, "message": "尚無風險評估紀錄"}
+        d = dict(row._mapping)
+        if isinstance(d.get("drivers"), str):
+            try:
+                d["drivers"] = _json.loads(d["drivers"])
+            except Exception:
+                d["drivers"] = []
+        d["created_at"] = str(d["created_at"]) if d["created_at"] else None
+        return d
+    except Exception as e:
+        log.exception("get_patient_risk failed")
+        return {"error": str(e)}
+
+
+def get_patient_diagnoses(patient_id: int) -> list[dict]:
+    """Get ICD-10 diagnoses for a patient."""
+    try:
+        with session_scope() as s:
+            rows = s.execute(
+                sql_text(
+                    "SELECT dx_id, icd10_code, icd10_desc, dx_type, "
+                    "onset_date, resolved_date, notes, created_at "
+                    "FROM PatientDiagnosis "
+                    "WHERE patient_id = :pid "
+                    "ORDER BY created_at DESC"
+                ),
+                {"pid": patient_id},
+            ).all()
+        result = []
+        for r in rows:
+            d = dict(r._mapping)
+            d["onset_date"] = str(d["onset_date"]) if d["onset_date"] else None
+            d["resolved_date"] = str(d["resolved_date"]) if d["resolved_date"] else None
+            d["created_at"] = str(d["created_at"]) if d["created_at"] else None
+            result.append(d)
+        return result if result else [{"message": f"patient {patient_id} 無診斷紀錄"}]
+    except Exception as e:
+        log.exception("get_patient_diagnoses failed")
+        return [{"error": str(e)}]
+
+
+def run_research(task: str) -> dict:
+    """A2A: delegate a research task to the Planner→Analyst pipeline.
+
+    Security: requires an authenticated actor context set by the FastAPI thread wrapper.
+    """
+    actor_user_id = _get_actor_user_id()
+    if actor_user_id is None:
+        return {"ok": False, "error": "run_research 只能由已登入的值班人員觸發"}
+
+    audit("a2a_run_research", actor=f"user:{actor_user_id}", payload=f"task={task[:200]}")
+
+    try:
+        from research_lite import run_lite_research
+        result = run_lite_research(task)
+        if "error" in result:
+            return {"ok": False, **result}
+        return {"ok": True, **result}
+    except Exception as e:
+        log.exception("run_research failed")
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def run_alert_autopilot(alert_id: int) -> dict:
+    """A2A bridge: Staff Agent delegates alert handling to Alert Autopilot.
+
+    Security invariants (enforced in Python, not by LLM):
+    - Only callable when an authenticated actor context is set (i.e., called
+      from within a FastAPI request thread, not autonomously by the agent itself).
+    - Actor is recorded in the audit log — the LLM cannot spoof it.
+    - Alert Autopilot's own dedup guard prevents duplicate runs.
+    """
+    actor_user_id = _get_actor_user_id()
+    if actor_user_id is None:
+        # No authenticated user in thread context — block the call.
+        log.warning("run_alert_autopilot called without actor context (alert=%s) — blocked", alert_id)
+        return {"ok": False, "error": "run_alert_autopilot 只能由已登入的值班人員觸發"}
+
+    audit("a2a_run_alert_autopilot", actor=f"user:{actor_user_id}", payload=f"alert_id={alert_id}")
+
+    try:
+        from alert_agent import run_alert_agent  # lazy import avoids circular dep at module load
+        action_id = run_alert_agent(alert_id)
+        if action_id is None:
+            return {"ok": False, "error": "Alert Autopilot 未啟動（OPENAI_API_KEY 未設定或 alert 不存在）"}
+        return {"ok": True, "action_id": action_id, "message": f"Alert Autopilot 已接手 alert {alert_id}，AgentAction={action_id}"}
+    except Exception as e:
+        log.exception("run_alert_autopilot failed for alert %s", alert_id)
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
 # ─── dispatcher ─────────────────────────────────────────────────────────────
 _READ_TOOLS = {
     "search_patients": search_patients,
@@ -659,6 +872,8 @@ _READ_TOOLS = {
     "get_alert_detail": get_alert_detail,
     "search_hospital_kb": search_hospital_kb,
     "search_patient_docs": search_patient_docs,
+    "get_patient_risk": get_patient_risk,
+    "get_patient_diagnoses": get_patient_diagnoses,
 }
 _WRITE_TOOLS = {
     "ack_alert": ack_alert,
@@ -666,6 +881,8 @@ _WRITE_TOOLS = {
     "create_reminder": create_reminder,
     "send_line_message": send_line_message,
     "propose_line_push": propose_line_push,
+    "run_research": run_research,
+    "run_alert_autopilot": run_alert_autopilot,
 }
 
 

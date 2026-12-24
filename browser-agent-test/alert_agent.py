@@ -28,6 +28,7 @@ from agent_tools import (
     get_patient_summary,
     get_recent_messages,
     list_alerts,
+    search_hospital_kb,
     search_patients,
 )
 from db import AgentAction, Conversation, LineBinding, Message, Patient, audit, session_scope
@@ -201,6 +202,24 @@ AGENT_TOOLS_SCHEMA: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "search_hospital_kb",
+            "description": (
+                "搜尋醫院知識庫（藥物協議、臨床指引、護理 SOP、行政規則）。"
+                "當需要查核某症狀的護理流程、藥物使用規範或臨床指引時呼叫。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "查詢關鍵字或問句（繁體中文或英文均可）"},
+                    "n_results": {"type": "integer", "default": 4, "description": "回傳筆數（1-8）"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "finish",
             "description": (
                 "完成本次 agent 執行。用這個工具提交最終總結給值班人員（簡短：你做了什麼、為什麼、"
@@ -227,6 +246,7 @@ _AGENT_TOOLS = {
     "send_line_message": send_line_direct,
     "create_reminder": create_reminder,
     "ack_alert": ack_alert,
+    "search_hospital_kb": search_hospital_kb,
     # finish is handled inline in the loop, not via dispatch
 }
 
@@ -269,8 +289,9 @@ AGENT_SYSTEM_PROMPT = """你是 HealthAgent 的「預警自動處置 Agent」，
 1. `get_patient_summary(patient_id)` 先看病患基本資料
 2. `get_recent_messages(patient_id, limit=15)` 了解對話脈絡
 3. （可選）`list_alerts(patient_id, status='all')` 看是否重複事件
-4. 根據嚴重度執行動作（送 LINE / 建提醒 / 什麼都不做）
-5. `finish(summary, needs_human_followup)` 結束
+4. （可選）`search_hospital_kb(query)` 查核相關護理 SOP 或臨床指引
+5. 根據嚴重度執行動作（送 LINE / 建提醒 / 什麼都不做）
+6. `finish(summary, needs_human_followup)` 結束
 """
 
 
@@ -290,6 +311,23 @@ def run_alert_agent(alert_id: int) -> int | None:
 
     patient_id = detail["patient_id"]
     severity = detail["severity"]
+
+    # Dedup: skip if another action is already running or completed for this alert
+    with session_scope() as s:
+        existing = (
+            s.query(AgentAction)
+            .filter(
+                AgentAction.alert_id == alert_id,
+                AgentAction.status.in_(["running", "completed"]),
+            )
+            .first()
+        )
+        if existing:
+            log.info(
+                "alert_agent dedup: alert %s already has action %s (%s)",
+                alert_id, existing.agent_action_id, existing.status,
+            )
+            return existing.agent_action_id
 
     # Open AgentAction row
     try:
@@ -401,7 +439,18 @@ def run_alert_agent(alert_id: int) -> int | None:
                     finished = True
                     break
 
-                result = _agent_dispatch(name, args)
+                # Hard block: urgent alerts must NEVER send LINE autonomously
+                if name == "send_line_message" and severity == "urgent":
+                    result = {
+                        "ok": False,
+                        "error": "urgent 預警禁止自動送 LINE — 必須由值班人員電訪確認",
+                    }
+                    log.warning(
+                        "alert_agent BLOCKED autonomous LINE send on URGENT alert %s",
+                        alert_id,
+                    )
+                else:
+                    result = _agent_dispatch(name, args)
                 trace.append({
                     "iteration": iteration,
                     "name": name,
@@ -414,13 +463,6 @@ def run_alert_agent(alert_id: int) -> int | None:
                     "tool_call_id": tc.id,
                     "content": json.dumps(result, ensure_ascii=False, default=str)[:6000],
                 })
-
-                # Safety guard: urgent + auto-sent LINE → flag it (shouldn't happen per prompt)
-                if name == "send_line_message" and severity == "urgent":
-                    log.warning(
-                        "Agent sent LINE autonomously on URGENT alert %s — "
-                        "double-check system prompt enforcement", alert_id,
-                    )
 
             if finished:
                 break

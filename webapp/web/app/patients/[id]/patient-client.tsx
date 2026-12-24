@@ -5,16 +5,32 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  BarChart3,
   Calendar,
   ChevronLeft,
   FileText,
   MessageSquare,
   Pencil,
   Phone,
+  Stethoscope,
   Trash2,
   User,
   UserCheck,
 } from "lucide-react";
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as ChartTooltip,
+  ResponsiveContainer,
+  RadarChart,
+  Radar,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+} from "recharts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -103,6 +119,15 @@ interface Alert {
 // ---------- utilities ----------
 
 import { formatDate as fmtDateOnly, formatDateTime as fmtDateTime } from "@/lib/format";
+import {
+  listDiagnoses,
+  createDiagnosis,
+  updateDiagnosis,
+  deleteDiagnosis,
+  analyzePatient,
+  type DiagnosisRow,
+  type DeteriorationSignal,
+} from "@/lib/api";
 function formatDate(value?: string | null, withTime = true): string {
   return withTime ? fmtDateTime(value) : fmtDateOnly(value);
 }
@@ -203,10 +228,12 @@ export function PatientDetailClient({
           <TabsTrigger value="alerts">預警</TabsTrigger>
           <TabsTrigger value="brief">交班簡報</TabsTrigger>
           <TabsTrigger value="documents">文件記錄</TabsTrigger>
+          <TabsTrigger value="risk">風險評估</TabsTrigger>
+          <TabsTrigger value="diagnoses">診斷紀錄</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="mt-4">
-          <OverviewTab patient={patient} />
+          <OverviewTab patient={patient} patientId={id} />
         </TabsContent>
         <TabsContent value="chat" className="mt-4">
           <ChatTab patientId={id} />
@@ -219,6 +246,12 @@ export function PatientDetailClient({
         </TabsContent>
         <TabsContent value="documents" className="mt-4">
           <DocumentsTab patientId={id} isSuperAdmin={isSuperAdmin} />
+        </TabsContent>
+        <TabsContent value="risk" className="mt-4">
+          <RiskTab patientId={id} dob={patient.dob} />
+        </TabsContent>
+        <TabsContent value="diagnoses" className="mt-4">
+          <DiagnosesTab patientId={id} />
         </TabsContent>
       </Tabs>
 
@@ -241,8 +274,24 @@ export function PatientDetailClient({
 
 // ---------- Overview ----------
 
-function OverviewTab({ patient }: { patient: PatientRow }) {
+function OverviewTab({ patient, patientId }: { patient: PatientRow; patientId: string }) {
   const age = calcAge(patient.dob);
+  const [signal, setSignal] = React.useState<DeteriorationSignal | null>(null);
+  const [signalLoading, setSignalLoading] = React.useState(false);
+  const [signalError, setSignalError] = React.useState<string | null>(null);
+
+  async function handleAnalyze() {
+    setSignalLoading(true);
+    setSignalError(null);
+    try {
+      const res = await analyzePatient(patientId);
+      setSignal(res);
+    } catch (e: unknown) {
+      setSignalError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSignalLoading(false);
+    }
+  }
   const rows: { label: string; icon: React.ReactNode; value: React.ReactNode }[] =
     [
       {
@@ -303,28 +352,104 @@ function OverviewTab({ patient }: { patient: PatientRow }) {
       },
     ];
 
+  const signalColor: Record<string, string> = {
+    attention: "border-amber-300 bg-amber-50",
+    normal: "border-emerald-300 bg-emerald-50",
+    unknown: "border-gray-200 bg-gray-50",
+  };
+  const signalLabel: Record<string, string> = {
+    attention: "需注意",
+    normal: "正常",
+    unknown: "未知",
+  };
+  const levelLabel = ["正常", "輕微注意", "需主動追蹤", "緊急介入"];
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>基本資料</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-0">
-        <dl className="divide-y divide-border">
-          {rows.map((r) => (
-            <div
-              key={r.label}
-              className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[180px_1fr] sm:items-center sm:gap-4"
-            >
-              <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {r.icon}
-                {r.label}
-              </dt>
-              <dd className="text-sm text-foreground">{r.value}</dd>
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>基本資料</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-0">
+          <dl className="divide-y divide-border">
+            {rows.map((r) => (
+              <div
+                key={r.label}
+                className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[180px_1fr] sm:items-center sm:gap-4"
+              >
+                <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {r.icon}
+                  {r.label}
+                </dt>
+                <dd className="text-sm text-foreground">{r.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between pb-3">
+          <CardTitle className="text-base">近期惡化信號分析</CardTitle>
+          <Button size="sm" variant="outline" onClick={handleAnalyze} disabled={signalLoading}>
+            {signalLoading ? "分析中…" : "分析近期信號"}
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {signalError && (
+            <p className="text-sm text-destructive">{signalError}</p>
+          )}
+          {!signal && !signalError && (
+            <p className="text-sm text-muted-foreground">點擊「分析近期信號」以執行 AI 惡化偵測。</p>
+          )}
+          {signal && (
+            <div className={`rounded-lg border p-4 space-y-3 ${signalColor[signal.signal] ?? signalColor.unknown}`}>
+              <div className="flex items-center gap-3 flex-wrap">
+                <span className="text-sm font-semibold">
+                  信號：{signalLabel[signal.signal] ?? signal.signal}
+                </span>
+                <Badge variant="outline" className="text-xs">
+                  嚴重度 {signal.level}／3 — {levelLabel[signal.level] ?? ""}
+                </Badge>
+                {signal.contact_overdue && (
+                  <Badge variant="default" className="text-xs bg-red-600 hover:bg-red-700">聯繫逾期</Badge>
+                )}
+              </div>
+
+              {signal.key_findings.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">主要觀察</p>
+                  <ul className="space-y-0.5">
+                    {signal.key_findings.map((f, i) => (
+                      <li key={i} className="text-sm">• {f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {signal.suggested_action && (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">建議行動</p>
+                  <p className="text-sm">{signal.suggested_action}</p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-4 pt-1 border-t border-current/10 text-xs text-muted-foreground">
+                <span>
+                  建議聯繫頻率：每 {signal.recommended_contact_days} 天
+                </span>
+                <span>
+                  距上次聯繫：{signal.last_contact_days != null ? `${signal.last_contact_days} 天` : "無記錄"}
+                </span>
+                <span>
+                  分析時間：{new Date(signal.analyzed_at).toLocaleString("zh-TW")}
+                </span>
+              </div>
             </div>
-          ))}
-        </dl>
-      </CardContent>
-    </Card>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -606,6 +731,29 @@ const STATUS_BADGE: Record<string, { variant: "outline" | "secondary"; label: st
   acked: { variant: "secondary", label: "已確認" },
   dismissed: { variant: "secondary", label: "已忽略", muted: true },
 };
+
+const COMMON_ICD10 = [
+  { code: "E11", desc: "第2型糖尿病" },
+  { code: "E10", desc: "第1型糖尿病" },
+  { code: "I10", desc: "原發性高血壓" },
+  { code: "I11", desc: "高血壓性心臟病" },
+  { code: "I25", desc: "慢性缺血性心臟病" },
+  { code: "I20", desc: "心絞痛" },
+  { code: "I21", desc: "急性心肌梗塞" },
+  { code: "I50", desc: "心臟衰竭" },
+  { code: "I63", desc: "腦梗塞" },
+  { code: "I64", desc: "腦中風（未特指）" },
+  { code: "J43", desc: "肺氣腫" },
+  { code: "J44", desc: "慢性阻塞性肺病（COPD）" },
+  { code: "J45", desc: "氣喘" },
+  { code: "N18", desc: "慢性腎臟病（CKD）" },
+  { code: "E78", desc: "高脂血症" },
+  { code: "K21", desc: "胃食道逆流（GERD）" },
+  { code: "F32", desc: "憂鬱症" },
+  { code: "G20", desc: "帕金森氏症" },
+  { code: "E03", desc: "甲狀腺機能低下" },
+  { code: "M05", desc: "類風濕性關節炎" },
+] as const;
 
 function AlertsTab({ patientId }: { patientId: string }) {
   const [state, setState] = React.useState<{
@@ -1400,6 +1548,795 @@ function EditDocDialog({
         </form>
       )}
     </Dialog>
+  );
+}
+
+// ---------- Risk ----------
+
+type RiskResult = {
+  risk: number;
+  tier: "high" | "medium" | "low";
+  score_id?: number;
+  drivers: Array<{ feature: string; label: string; contribution: number }>;
+  created_at?: string | null;
+};
+
+type HistoryEntry = {
+  score_id: number;
+  risk_score: number;
+  tier: "high" | "medium" | "low";
+  sensitivity: number;
+  drivers: Array<{ feature: string; label: string; contribution: number }>;
+  created_at: string | null;
+};
+
+const RISK_TIER_CLS: Record<string, string> = {
+  high: "bg-red-100 text-red-700 border-red-200",
+  medium: "bg-amber-100 text-amber-700 border-amber-200",
+  low: "bg-emerald-100 text-emerald-700 border-emerald-200",
+};
+const RISK_TIER_LABEL: Record<string, string> = {
+  high: "高風險", medium: "中風險", low: "低風險",
+};
+
+function buildRiskRadarData(vals: Record<string, number>) {
+  const util = Math.min(
+    ((Math.min(vals.ERTOTY1 / 8, 1) +
+      Math.min(vals.OBTOTVY1 / 20, 1) +
+      Math.min(vals.RXTOTY1 / 25, 1) +
+      Math.min(vals.TOTEXPY1 / 20000, 1)) / 4) * 100, 100,
+  );
+  const burden = Math.min(((vals.N_CHRONIC ?? 0) / 6) * 100, 100);
+  const inscoRisk = vals.INSCOVY1 === 3 ? 1 : vals.INSCOVY1 === 2 ? 0.5 : 0;
+  const socio = Math.min((((5 - vals.POVCATY1) / 4 + inscoRisk) / 2) * 100, 100);
+  const demo = Math.min((vals.AGEY1X / 80) * 100, 100);
+  const health = Math.min(((vals.RTHLTH1 - 1) / 4) * 100, 100);
+  return [
+    { axis: "就醫強度", value: Math.round(util) },
+    { axis: "慢性病負擔", value: Math.round(burden) },
+    { axis: "社經因素", value: Math.round(socio) },
+    { axis: "人口特徵", value: Math.round(demo) },
+    { axis: "自評健康", value: Math.round(health) },
+  ];
+}
+
+function RiskTab({ patientId, dob }: { patientId: string; dob?: string | null }) {
+  const age = calcAge(dob);
+
+  const [sex, setSex] = React.useState("2");
+  const [insco, setInsco] = React.useState("1");
+  const [povcat, setPovcat] = React.useState("4");
+  const [rthlth, setRthlth] = React.useState("3");
+  const [ertoty, setErtoty] = React.useState("0");
+  const [obtotv, setObtotv] = React.useState("2");
+  const [rxtoty, setRxtoty] = React.useState("4");
+  const [totexp, setTotexp] = React.useState("2000");
+  const [sensitivity, setSensitivity] = React.useState("0.80");
+  const [chronic, setChronic] = React.useState({
+    HIBPDXY1: false, DIABDXY1: false, ASTHDXY1: false,
+    CHDDXY1: false, STRKDXY1: false, EMPHDXY1: false,
+  });
+
+  const [submitting, setSubmitting] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [result, setResult] = React.useState<RiskResult | null>(null);
+
+  const [history, setHistory] = React.useState<HistoryEntry[]>([]);
+  const [histLoading, setHistLoading] = React.useState(true);
+  const [histError, setHistError] = React.useState<string | null>(null);
+
+  // What-if simulator state
+  const [whatIfEr, setWhatIfEr] = React.useState("");
+  const [whatIfRx, setWhatIfRx] = React.useState("");
+  const [simResult, setSimResult] = React.useState<{ risk: number; tier: string } | null>(null);
+  const [simulating, setSimulating] = React.useState(false);
+
+  const fetchHistory = React.useCallback(async () => {
+    setHistLoading(true);
+    try {
+      const res = await fetch(`/api/proxy/patients/${patientId}/risk?limit=10`, {
+        cache: "no-store",
+      });
+      if (!res.ok) { setHistError(await readError(res)); return; }
+      const data = (await res.json()) as HistoryEntry[];
+      setHistory(Array.isArray(data) ? data : []);
+      setHistError(null);
+    } catch {
+      setHistError("無法載入歷史評估記錄。");
+    } finally {
+      setHistLoading(false);
+    }
+  }, [patientId]);
+
+  React.useEffect(() => { void fetchHistory(); }, [fetchHistory]);
+
+  function buildValues(): Record<string, number> {
+    const n = Object.values(chronic).filter(Boolean).length;
+    return {
+      AGEY1X: age ?? 50,
+      SEX: Number(sex),
+      INSCOVY1: Number(insco),
+      POVCATY1: Number(povcat),
+      RTHLTH1: Number(rthlth),
+      ERTOTY1: Number(ertoty),
+      OBTOTVY1: Number(obtotv),
+      RXTOTY1: Number(rxtoty),
+      TOTEXPY1: Number(totexp),
+      N_CHRONIC: n,
+      HIBPDXY1: chronic.HIBPDXY1 ? 1 : 0,
+      DIABDXY1: chronic.DIABDXY1 ? 1 : 0,
+      ASTHDXY1: chronic.ASTHDXY1 ? 1 : 0,
+      CHDDXY1: chronic.CHDDXY1 ? 1 : 0,
+      STRKDXY1: chronic.STRKDXY1 ? 1 : 0,
+      EMPHDXY1: chronic.EMPHDXY1 ? 1 : 0,
+    };
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const res = await fetch(`/api/proxy/patients/${patientId}/risk`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ values: buildValues(), sensitivity: Number(sensitivity) }),
+      });
+      if (!res.ok) { setSubmitError(await readError(res)); return; }
+      const data = (await res.json()) as RiskResult;
+      setResult(data);
+      setWhatIfEr(ertoty);
+      setWhatIfRx(rxtoty);
+      setSimResult(null);
+      void fetchHistory();
+    } catch {
+      setSubmitError("網路錯誤，請稍後再試。");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSimulate() {
+    if (!result) return;
+    setSimulating(true);
+    setSimResult(null);
+    try {
+      const base = buildValues();
+      const modified = {
+        ...base,
+        ERTOTY1: whatIfEr !== "" ? Number(whatIfEr) : base.ERTOTY1,
+        RXTOTY1: whatIfRx !== "" ? Number(whatIfRx) : base.RXTOTY1,
+      };
+      const res = await fetch("/api/proxy/risk/score", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ values: modified, sensitivity: Number(sensitivity) }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { risk: number; tier: string };
+      setSimResult(data);
+    } catch {
+      // non-critical
+    } finally {
+      setSimulating(false);
+    }
+  }
+
+  const selectCls =
+    "w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-50";
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+        <strong>注意：</strong>年齡自動帶入，其餘欄位需手動填寫。模型以美國 MEPS Panel 27 資料訓練（n=3,406，AUC=0.751），評估結果僅供輔助參考，不構成臨床診斷依據。
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader><CardTitle>評估輸入</CardTitle></CardHeader>
+          <CardContent>
+            {age === null && (
+              <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                此個案尚未設定出生日期，年齡無法自動帶入（預設 50 歲）。
+              </div>
+            )}
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="col-span-2 block sm:col-span-1">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">年齡（自動帶入）</span>
+                  <input
+                    type="number"
+                    value={age ?? 50}
+                    readOnly
+                    className="w-full rounded-xl border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">性別</span>
+                  <select value={sex} onChange={(e) => setSex(e.target.value)} className={selectCls}>
+                    <option value="1">男</option>
+                    <option value="2">女</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">有健保</span>
+                  <select value={insco} onChange={(e) => setInsco(e.target.value)} className={selectCls}>
+                    <option value="1">有</option>
+                    <option value="2">無</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">貧窮分類（POVCAT）</span>
+                  <select value={povcat} onChange={(e) => setPovcat(e.target.value)} className={selectCls}>
+                    <option value="1">貧窮</option>
+                    <option value="2">近貧窮</option>
+                    <option value="3">低收入</option>
+                    <option value="4">中低收入</option>
+                    <option value="5">中高收入</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">自評健康狀況</span>
+                  <select value={rthlth} onChange={(e) => setRthlth(e.target.value)} className={selectCls}>
+                    <option value="1">極佳</option>
+                    <option value="2">很好</option>
+                    <option value="3">好</option>
+                    <option value="4">普通</option>
+                    <option value="5">差</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">急診次數（年）</span>
+                  <input type="number" min="0" value={ertoty} onChange={(e) => setErtoty(e.target.value)} className="input-base" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">門診次數（年）</span>
+                  <input type="number" min="0" value={obtotv} onChange={(e) => setObtotv(e.target.value)} className="input-base" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">處方箋次（年）</span>
+                  <input type="number" min="0" value={rxtoty} onChange={(e) => setRxtoty(e.target.value)} className="input-base" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-semibold text-muted-foreground">醫療支出（美元/年）</span>
+                  <input type="number" min="0" value={totexp} onChange={(e) => setTotexp(e.target.value)} className="input-base" />
+                </label>
+              </div>
+
+              <div>
+                <span className="mb-2 block text-xs font-semibold text-muted-foreground">慢性病診斷</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["HIBPDXY1", "高血壓"],
+                      ["DIABDXY1", "糖尿病"],
+                      ["ASTHDXY1", "氣喘"],
+                      ["CHDDXY1", "冠心病"],
+                      ["STRKDXY1", "中風"],
+                      ["EMPHDXY1", "肺氣腫"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={chronic[key]}
+                        onChange={(e) =>
+                          setChronic((p) => ({ ...p, [key]: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-border accent-primary"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">靈敏度設定</span>
+                <select value={sensitivity} onChange={(e) => setSensitivity(e.target.value)} className={selectCls}>
+                  <option value="0.90">90%（廣篩查）</option>
+                  <option value="0.80">80%（預設）</option>
+                  <option value="0.70">70%（平衡）</option>
+                  <option value="0.50">50%（精準篩查）</option>
+                </select>
+              </div>
+
+              {submitError && <InlineError message={submitError} />}
+
+              <Button type="submit" disabled={submitting} className="w-full">
+                {submitting ? "計算中…" : "計算風險並儲存"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+
+        {result ? (
+          <Card>
+            <CardHeader><CardTitle>評估結果</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center gap-3">
+                <span className={`rounded-full border px-3 py-1 text-sm font-bold ${RISK_TIER_CLS[result.tier] ?? ""}`}>
+                  {RISK_TIER_LABEL[result.tier] ?? result.tier}
+                </span>
+                <span className="font-mono text-2xl font-bold text-foreground">
+                  {(result.risk * 100).toFixed(1)}%
+                </span>
+              </div>
+
+              {/* Radar chart */}
+              <div>
+                <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  風險輪廓
+                </div>
+                <ResponsiveContainer width="100%" height={200}>
+                  <RadarChart data={buildRiskRadarData(buildValues())} margin={{ top: 10, right: 20, bottom: 10, left: 20 }}>
+                    <PolarGrid />
+                    <PolarAngleAxis dataKey="axis" tick={{ fontSize: 11 }} />
+                    <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
+                    <Radar dataKey="value" stroke="#2563eb" fill="#2563eb" fillOpacity={0.25} />
+                    <ChartTooltip formatter={(v: unknown) => [`${String(v)}`, "分數"]} />
+                  </RadarChart>
+                </ResponsiveContainer>
+              </div>
+
+              {result.drivers.length > 0 && (
+                <div>
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    主要影響因子
+                  </div>
+                  <ul className="space-y-1">
+                    {result.drivers.slice(0, 5).map((d) => (
+                      <li key={d.feature} className="flex items-center justify-between text-sm">
+                        <span className="text-foreground">{d.label}</span>
+                        <span className={`font-mono text-xs ${d.contribution >= 0 ? "text-red-600" : "text-emerald-600"}`}>
+                          {d.contribution >= 0 ? "+" : ""}{(d.contribution * 100).toFixed(1)}%
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center text-muted-foreground">
+              <BarChart3 className="h-8 w-8 opacity-30" />
+              <div className="text-sm">填寫左側資料後按下計算</div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {/* What-if simulator */}
+      {result && (
+        <Card>
+          <CardHeader>
+            <CardTitle>介入效果模擬</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              使用相同模型重新計算，只改變急診次數與處方箋次（這兩項在 MEPS 模型中貢獻係數最高且臨床上可介入），其餘欄位保持不變。結果不計入評估歷史記錄。
+            </p>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  急診次數（原：{ertoty} 次）
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  value={whatIfEr}
+                  onChange={(e) => { setWhatIfEr(e.target.value); setSimResult(null); }}
+                  placeholder={ertoty}
+                  className="input-base"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  處方箋次（原：{rxtoty} 次）
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  value={whatIfRx}
+                  onChange={(e) => { setWhatIfRx(e.target.value); setSimResult(null); }}
+                  placeholder={rxtoty}
+                  className="input-base"
+                />
+              </label>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-4">
+              <Button variant="outline" onClick={() => void handleSimulate()} disabled={simulating}>
+                {simulating ? "模擬中…" : "模擬介入效果"}
+              </Button>
+              {simResult && (() => {
+                const delta = simResult.risk - result.risk;
+                return (
+                  <div className="flex items-center gap-3 text-sm">
+                    <span>
+                      模擬風險：<strong className="font-mono">{(simResult.risk * 100).toFixed(1)}%</strong>
+                    </span>
+                    <span className={`font-semibold ${delta > 0.001 ? "text-red-600" : delta < -0.001 ? "text-emerald-600" : "text-muted-foreground"}`}>
+                      {delta > 0.001 ? `▲ +${(delta * 100).toFixed(1)}%` : delta < -0.001 ? `▼ ${(delta * 100).toFixed(1)}%` : "= 無變化"}
+                    </span>
+                    <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${RISK_TIER_CLS[simResult.tier] ?? ""}`}>
+                      {RISK_TIER_LABEL[simResult.tier] ?? simResult.tier}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* History with trend chart */}
+      <Card>
+        <CardHeader><CardTitle>歷史評估記錄</CardTitle></CardHeader>
+        <CardContent>
+          {histLoading ? (
+            <p className="text-sm text-muted-foreground">載入中…</p>
+          ) : histError ? (
+            <InlineError message={histError} />
+          ) : history.length === 0 ? (
+            <p className="text-sm text-muted-foreground">尚無評估記錄。</p>
+          ) : (
+            <div className="space-y-4">
+              {history.length >= 2 && (() => {
+                const chartData = [...history]
+                  .filter((h) => h.created_at)
+                  .reverse()
+                  .map((h) => ({
+                    date: fmtDateOnly(h.created_at),
+                    risk: Math.round(h.risk_score * 1000) / 10,
+                  }));
+                const maxRisk = Math.max(...chartData.map((d) => d.risk));
+                return (
+                  <div>
+                    <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      風險趨勢
+                    </div>
+                    <ResponsiveContainer width="100%" height={160}>
+                      <LineChart data={chartData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                        <YAxis domain={[0, (dataMax: number) => Math.ceil((dataMax * 1.3) / 5) * 5]} tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}%`} />
+                        <ChartTooltip formatter={(v: unknown) => [`${String(v)}%`, "風險率"]} />
+                        <Line type="monotone" dataKey="risk" stroke="#2563eb" strokeWidth={2} dot={{ fill: "#2563eb", r: 4 }} activeDot={{ r: 6 }} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                );
+              })()}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <th className="pb-2 pr-4">日期</th>
+                      <th className="pb-2 pr-4">分層</th>
+                      <th className="pb-2 pr-4">風險率</th>
+                      <th className="pb-2">靈敏度</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {history.map((h) => (
+                      <tr key={h.score_id}>
+                        <td className="py-2 pr-4 text-muted-foreground">{formatDate(h.created_at)}</td>
+                        <td className="py-2 pr-4">
+                          <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${RISK_TIER_CLS[h.tier] ?? ""}`}>
+                            {RISK_TIER_LABEL[h.tier] ?? h.tier}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-4 font-mono">{(h.risk_score * 100).toFixed(1)}%</td>
+                        <td className="py-2 text-muted-foreground">{(h.sensitivity * 100).toFixed(0)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// ---------- Diagnoses ----------
+
+const DX_TYPE_STYLE: Record<string, string> = {
+  active: "bg-green-50 text-green-700 border-green-200",
+  resolved: "bg-gray-50 text-gray-500 border-gray-200",
+  suspected: "bg-yellow-50 text-yellow-700 border-yellow-200",
+  history: "bg-purple-50 text-purple-700 border-purple-200",
+};
+
+const DX_TYPE_LABEL: Record<string, string> = {
+  active: "活躍",
+  resolved: "已緩解",
+  suspected: "疑似",
+  history: "病史",
+};
+
+function DiagnosesTab({ patientId }: { patientId: string }) {
+  const [diagnoses, setDiagnoses] = React.useState<DiagnosisRow[]>([]);
+  const [dxLoading, setDxLoading] = React.useState(false);
+  const [dxError, setDxError] = React.useState("");
+  const [actionError, setActionError] = React.useState("");
+
+  // New diagnosis form
+  const [icdSearch, setIcdSearch] = React.useState("");
+  const [newDxCode, setNewDxCode] = React.useState("");
+  const [newDxDesc, setNewDxDesc] = React.useState("");
+  const [newDxType, setNewDxType] = React.useState("active");
+  const [newDxOnset, setNewDxOnset] = React.useState("");
+  const [submitting, setSubmitting] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState("");
+
+  const fetchDiagnoses = React.useCallback(async () => {
+    setDxLoading(true);
+    setDxError("");
+    try {
+      setDiagnoses(await listDiagnoses(patientId));
+    } catch (e) {
+      setDxError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDxLoading(false);
+    }
+  }, [patientId]);
+
+  React.useEffect(() => {
+    void fetchDiagnoses();
+  }, [fetchDiagnoses]);
+
+  async function handleMarkResolved(dxId: number) {
+    setActionError("");
+    try {
+      await updateDiagnosis(patientId, dxId, {
+        dx_type: "resolved",
+        resolved_date: new Date().toISOString().split("T")[0],
+      });
+      await fetchDiagnoses();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleDelete(dxId: number) {
+    if (!window.confirm("確定要刪除此診斷？此操作無法復原。")) return;
+    setActionError("");
+    try {
+      await deleteDiagnosis(patientId, dxId);
+      await fetchDiagnoses();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newDxCode.trim()) { setSubmitError("ICD碼不可為空。"); return; }
+    if (!newDxDesc.trim()) { setSubmitError("疾病名稱不可為空。"); return; }
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      await createDiagnosis(patientId, {
+        icd10_code: newDxCode.trim(),
+        icd10_desc: newDxDesc.trim(),
+        dx_type: newDxType,
+        onset_date: newDxOnset.trim() || null,
+      });
+      setNewDxCode("");
+      setNewDxDesc("");
+      setNewDxType("active");
+      setNewDxOnset("");
+      await fetchDiagnoses();
+    } catch (e) {
+      setSubmitError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const selectCls =
+    "w-full rounded-xl border border-border bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 disabled:opacity-50";
+
+  return (
+    <div className="space-y-4">
+      {/* Diagnoses table */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Stethoscope className="h-4 w-4" />
+            診斷清單
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {dxLoading ? (
+            <p className="text-sm text-muted-foreground">載入診斷記錄…</p>
+          ) : dxError ? (
+            <InlineError message={dxError} />
+          ) : diagnoses.length === 0 ? (
+            <EmptyCard
+              icon={<Stethoscope className="h-5 w-5" />}
+              title="尚無診斷記錄"
+              description="此個案目前沒有任何 ICD-10 診斷記錄。"
+            />
+          ) : (
+            <>
+              {actionError && <InlineError message={actionError} />}
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <th className="pb-2 pr-4">ICD碼</th>
+                      <th className="pb-2 pr-4">疾病名稱</th>
+                      <th className="pb-2 pr-4">狀態</th>
+                      <th className="pb-2 pr-4">確診日期</th>
+                      <th className="pb-2">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {diagnoses.map((dx) => (
+                      <tr key={dx.dx_id}>
+                        <td className="py-2 pr-4 font-mono font-semibold text-foreground">
+                          {dx.icd10_code}
+                        </td>
+                        <td className="py-2 pr-4 text-foreground">{dx.icd10_desc}</td>
+                        <td className="py-2 pr-4">
+                          <span
+                            className={`inline-block rounded-full border px-2 py-0.5 text-xs font-semibold ${DX_TYPE_STYLE[dx.dx_type] ?? "bg-muted text-muted-foreground border-border"}`}
+                          >
+                            {DX_TYPE_LABEL[dx.dx_type] ?? dx.dx_type}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-4 text-muted-foreground">
+                          {dx.onset_date ? fmtDateOnly(dx.onset_date) : "—"}
+                        </td>
+                        <td className="py-2">
+                          <div className="flex items-center gap-1">
+                            {(dx.dx_type === "active" || dx.dx_type === "suspected") && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void handleMarkResolved(dx.dx_id)}
+                              >
+                                標記緩解
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void handleDelete(dx.dx_id)}
+                              className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                            >
+                              刪除
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Add new diagnosis */}
+      <Card>
+        <CardHeader>
+          <CardTitle>新增診斷</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={(e) => void handleAdd(e)} className="space-y-4">
+            {submitError && <InlineError message={submitError} />}
+
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-muted-foreground">常用 ICD-10 快選</span>
+              <input
+                type="text"
+                value={icdSearch}
+                onChange={(e) => setIcdSearch(e.target.value)}
+                placeholder="輸入關鍵字篩選（例：糖尿病、I10）…"
+                className="input-base mb-1.5"
+                disabled={submitting}
+              />
+              <select
+                className={selectCls}
+                value=""
+                onChange={(e) => {
+                  const found = COMMON_ICD10.find((x) => x.code === e.target.value);
+                  if (found) {
+                    setNewDxCode(found.code);
+                    setNewDxDesc(found.desc);
+                    setIcdSearch("");
+                  }
+                }}
+              >
+                <option value="">--- 選擇（{COMMON_ICD10.filter(x =>
+                  !icdSearch.trim() ||
+                  x.code.toLowerCase().includes(icdSearch.toLowerCase()) ||
+                  x.desc.includes(icdSearch)
+                ).length} 筆）---</option>
+                {COMMON_ICD10.filter(x =>
+                  !icdSearch.trim() ||
+                  x.code.toLowerCase().includes(icdSearch.toLowerCase()) ||
+                  x.desc.includes(icdSearch)
+                ).map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.code} — {item.desc}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  ICD碼 <span className="text-red-500">*</span>
+                </span>
+                <input
+                  type="text"
+                  value={newDxCode}
+                  onChange={(e) => setNewDxCode(e.target.value)}
+                  placeholder="例：E11"
+                  className="input-base"
+                  disabled={submitting}
+                  required
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  疾病名稱 <span className="text-red-500">*</span>
+                </span>
+                <input
+                  type="text"
+                  value={newDxDesc}
+                  onChange={(e) => setNewDxDesc(e.target.value)}
+                  placeholder="例：第2型糖尿病"
+                  className="input-base"
+                  disabled={submitting}
+                  required
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">確診日期（選填）</span>
+                <input
+                  type="date"
+                  value={newDxOnset}
+                  onChange={(e) => setNewDxOnset(e.target.value)}
+                  className="input-base"
+                  disabled={submitting}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-muted-foreground">狀態</span>
+                <select
+                  value={newDxType}
+                  onChange={(e) => setNewDxType(e.target.value)}
+                  className={selectCls}
+                  disabled={submitting}
+                >
+                  <option value="active">活躍</option>
+                  <option value="suspected">疑似</option>
+                  <option value="history">病史</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex justify-end">
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "新增中…" : "新增診斷"}
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

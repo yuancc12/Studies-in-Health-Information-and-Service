@@ -24,7 +24,7 @@ export function AvatarFallback({
   return (
     <div
       className={cn(
-        "flex h-full w-full items-center justify-center bg-gradient-to-br from-navy-600 to-navy-500 text-sm font-semibold text-white",
+        "flex h-full w-full items-center justify-center bg-primary text-primary-foreground text-sm font-semibold",
         className
       )}
       {...props}

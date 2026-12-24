@@ -51,7 +51,7 @@ export function ResearchProgress({ phase }: { phase: ResearchPhase }) {
           <span
             className={cn(
               "inline-flex h-2 w-2 rounded-full",
-              phase === "done" ? "bg-emerald-500" : "animate-pulse-dot bg-navy-500"
+              phase === "done" ? "bg-emerald-500" : "animate-pulse-dot bg-primary"
             )}
           />
           <span className="font-display text-sm font-semibold text-foreground">
@@ -64,7 +64,7 @@ export function ResearchProgress({ phase }: { phase: ResearchPhase }) {
       <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted">
         <div
           className={cn(
-            "h-full rounded-full bg-gradient-to-r from-navy-600 via-navy-500 to-gold-400 transition-all duration-500 ease-out",
+            "h-full rounded-full bg-gradient-to-r from-navy-700 to-navy-500 transition-all duration-500 ease-out",
             phase !== "done" && "animate-shimmer"
           )}
           style={{ width: `${pct}%` }}

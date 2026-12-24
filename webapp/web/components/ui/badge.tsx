@@ -7,11 +7,11 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-navy-600 text-white",
+        default: "bg-primary text-primary-foreground",
         secondary: "bg-secondary text-secondary-foreground",
         outline: "border border-border text-foreground",
-        gold: "bg-gold-100 text-gold-600",
-        navy: "bg-navy-600/10 text-navy-600",
+        gold: "bg-amber-100 text-amber-700",
+        navy: "bg-primary/10 text-primary",
         live: "bg-red-500 text-white",
         done: "bg-emerald-500 text-white",
       },

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Activity, BarChart3, Bot, LogOut, Users, UserCog } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { logout } from "@/lib/api";
 import type { Role, User } from "@/lib/session";
 
@@ -22,7 +23,7 @@ const ALL_ITEMS: NavItem[] = [
   { href: "/patients", label: "病患中心", sub: "Patient Hub", icon: Users, roles: ["super_admin", "admin", "staff"] },
   { href: "/risk", label: "住院風險評估", sub: "Risk Assessment", icon: BarChart3, roles: ["super_admin", "admin", "staff"] },
   { href: "/system", label: "系統監控", sub: "System Monitor", icon: Activity, roles: ["super_admin", "admin"] },
-  { href: "/users", label: "👥 使用者管理", sub: "User Management", icon: UserCog, roles: ["super_admin"] },
+  { href: "/users", label: "使用者管理", sub: "User Management", icon: UserCog, roles: ["super_admin"] },
 ];
 
 const ROLE_LABEL: Record<Role, string> = {
@@ -57,7 +58,7 @@ export function Sidebar({ user }: { user: User }) {
   return (
     <aside className="sidebar-gradient sticky top-0 hidden h-screen w-64 shrink-0 flex-col px-5 py-7 text-slate-100 lg:flex">
       <div className="flex items-center gap-3 px-2">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-navy-500 to-gold-400 text-lg shadow-soft">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-lg">
           🩺
         </div>
         <div>
@@ -87,7 +88,7 @@ export function Sidebar({ user }: { user: User }) {
                 className={cn(
                   "flex h-9 w-9 items-center justify-center rounded-lg transition-colors",
                   active
-                    ? "bg-gold-400 text-navy-700"
+                    ? "bg-white/20 text-white"
                     : "bg-white/5 text-slate-300 group-hover:bg-white/10"
                 )}
               >
@@ -105,17 +106,24 @@ export function Sidebar({ user }: { user: User }) {
       </nav>
 
       <div className="mt-6 space-y-3 rounded-xl border border-white/10 bg-white/5 p-4">
-        <div>
-          <div className="truncate font-display text-sm font-semibold text-white">
-            {user.display_name}
-          </div>
-          <div className="mt-1 flex items-center gap-2">
-            <Badge variant={ROLE_VARIANT[user.role]} className="text-[10px]">
-              {ROLE_LABEL[user.role]}
-            </Badge>
-            <span className="truncate text-[10px] text-slate-400">
-              @{user.username}
-            </span>
+        <div className="flex items-center gap-3">
+          <Avatar className="h-10 w-10 shrink-0 ring-2 ring-white/20">
+            <AvatarFallback className="bg-white/20 text-white text-sm font-bold">
+              {user.display_name.charAt(0).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold text-white">
+              {user.display_name}
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <Badge variant={ROLE_VARIANT[user.role]} className="text-[10px]">
+                {ROLE_LABEL[user.role]}
+              </Badge>
+              <span className="truncate text-[10px] text-slate-400">
+                @{user.username}
+              </span>
+            </div>
           </div>
         </div>
         <button

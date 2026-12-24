@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter, Space_Grotesk } from "next/font/google";
+import { Inter } from "next/font/google";
 import { Sidebar } from "@/components/sidebar";
 import { getSession } from "@/lib/session";
 import "./globals.css";
@@ -7,11 +7,6 @@ import "./globals.css";
 const inter = Inter({
   subsets: ["latin"],
   variable: "--font-inter",
-  display: "swap",
-});
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
-  variable: "--font-space-grotesk",
   display: "swap",
 });
 
@@ -27,9 +22,18 @@ export default async function RootLayout({
 
   return (
     <html lang="zh-Hant" suppressHydrationWarning>
-      <body className={`${inter.variable} ${spaceGrotesk.variable} font-sans`}>
+      <body className={`${inter.variable} font-sans`}>
         {user ? (
-          <div className="flex min-h-screen bg-background">
+          <div
+            className="flex min-h-screen"
+            style={{
+              backgroundImage: "url('/mountains.svg')",
+              backgroundAttachment: "fixed",
+              backgroundPosition: "bottom center",
+              backgroundSize: "100% auto",
+              backgroundRepeat: "no-repeat",
+            }}
+          >
             <Sidebar user={user} />
             <main className="flex-1 overflow-x-hidden">
               <div className="mx-auto max-w-6xl px-6 py-8 md:px-10 md:py-10">
