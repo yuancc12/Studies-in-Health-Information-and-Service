@@ -16,10 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  batchRisk,
   decideRoute,
   researchStreamUrl,
   sendStaffChat,
   startResearch,
+  type BatchRiskResult,
   type RouteDecision,
 } from "@/lib/api";
 import { openResearchStream } from "@/lib/sse";
@@ -63,13 +65,30 @@ interface RiskSummary { high: number; medium: number; low: number; unassessed: n
 export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const [task, setTask] = useState("");
   const [riskSummary, setRiskSummary] = useState<RiskSummary | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchRiskResult | null>(null);
 
-  useEffect(() => {
+  const fetchRiskSummary = () =>
     fetch("/api/proxy/risk/summary", { cache: "no-store" })
       .then((r) => r.ok ? r.json() as Promise<RiskSummary> : null)
       .then((d) => { if (d) setRiskSummary(d); })
       .catch(() => null);
-  }, []);
+
+  useEffect(() => { fetchRiskSummary(); }, []);
+
+  async function handleBatchRisk() {
+    setBatchLoading(true);
+    setBatchResult(null);
+    try {
+      const r = await batchRisk();
+      setBatchResult(r);
+      await fetchRiskSummary();
+    } catch {
+      // silent — backend errors show in network tab
+    } finally {
+      setBatchLoading(false);
+    }
+  }
   const [run, setRun] = useState<RunState>(INITIAL);
   const closeRef = useRef<(() => void) | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -195,19 +214,39 @@ export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
       </div>
 
       {riskSummary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            { label: "高風險", count: riskSummary.high, color: "border-red-200 bg-red-50 text-red-700" },
-            { label: "中風險", count: riskSummary.medium, color: "border-amber-200 bg-amber-50 text-amber-700" },
-            { label: "低風險", count: riskSummary.low, color: "border-emerald-200 bg-emerald-50 text-emerald-700" },
-            { label: "未評估", count: riskSummary.unassessed, color: "border-gray-200 bg-gray-50 text-gray-500" },
-          ].map(({ label, count, color }) => (
-            <div key={label} className={`rounded-xl border px-4 py-3 ${color}`}>
-              <div className="text-xs font-semibold uppercase tracking-wider opacity-70">{label}</div>
-              <div className="mt-1 text-3xl font-extrabold tabular-nums">{count}</div>
-              <div className="mt-0.5 text-xs opacity-60">共 {riskSummary.total} 位在管</div>
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              { label: "高風險", count: riskSummary.high, color: "border-red-200 bg-red-50 text-red-700" },
+              { label: "中風險", count: riskSummary.medium, color: "border-amber-200 bg-amber-50 text-amber-700" },
+              { label: "低風險", count: riskSummary.low, color: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+              { label: "未評估", count: riskSummary.unassessed, color: "border-gray-200 bg-gray-50 text-gray-500" },
+            ].map(({ label, count, color }) => (
+              <div key={label} className={`rounded-xl border px-4 py-3 ${color}`}>
+                <div className="text-xs font-semibold uppercase tracking-wider opacity-70">{label}</div>
+                <div className="mt-1 text-3xl font-extrabold tabular-nums">{count}</div>
+                <div className="mt-0.5 text-xs opacity-60">共 {riskSummary.total} 位在管</div>
+              </div>
+            ))}
+          </div>
+          {isSuperAdmin && (
+            <div className="flex items-center gap-3 pt-1">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleBatchRisk}
+                disabled={batchLoading}
+              >
+                {batchLoading ? "評估中…" : "批次評估全部病患"}
+              </Button>
+              {batchResult && !batchLoading && (
+                <span className="text-xs text-muted-foreground">
+                  已完成 {batchResult.processed} 位 — 高風險 {batchResult.high}、中風險 {batchResult.medium}、低風險 {batchResult.low}
+                  {batchResult.errors > 0 && <span className="text-amber-600">（{batchResult.errors} 筆失敗）</span>}
+                </span>
+              )}
             </div>
-          ))}
+          )}
         </div>
       )}
 

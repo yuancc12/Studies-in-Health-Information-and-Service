@@ -259,3 +259,17 @@ export interface DeteriorationSignal {
 export function analyzePatient(patientId: string | number): Promise<DeteriorationSignal> {
   return post<DeteriorationSignal>(`/patients/${patientId}/analyze`, {});
 }
+
+// ─── Batch risk ───────────────────────────────────────────────────────────────
+
+export interface BatchRiskResult {
+  processed: number;
+  high: number;
+  medium: number;
+  low: number;
+  errors: number;
+}
+
+export function batchRisk(): Promise<BatchRiskResult> {
+  return post<BatchRiskResult>("/patients/batch-risk", {});
+}

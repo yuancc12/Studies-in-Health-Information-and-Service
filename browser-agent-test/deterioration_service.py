@@ -40,6 +40,7 @@ def analyze_patient(patient_id: int) -> dict:
         "recommended_contact_days": 14,
         "analyzed_at": now.isoformat(),
         "error": None,
+        "alert_created": False,
     }
 
     # 1. Fetch last 20 inbound messages (role='user') via Conversation join
@@ -156,5 +157,30 @@ def analyze_patient(patient_id: int) -> dict:
     except Exception as e:
         log.exception("LLM deterioration analysis failed")
         result["error"] = f"{type(e).__name__}: {e}"
+
+    # Auto-create Alert if level >= 2
+    if result["signal"] == "attention" and result["level"] >= 2:
+        try:
+            from db import Alert, session_scope
+            _sev = "urgent" if result["level"] >= 3 else "warning"
+            _summary = f"惡化信號偵測（level {result['level']}）：{result['suggested_action'][:200]}"
+            _rationale = "\n".join(result["key_findings"][:5])
+            with session_scope() as _s:
+                _alert = Alert(
+                    patient_id=patient_id,
+                    severity=_sev,
+                    category="deterioration_signal",
+                    summary=_summary,
+                    rationale=_rationale,
+                    status="new",
+                )
+                _s.add(_alert)
+            result["alert_created"] = True
+            log.info("auto-alert created patient_id=%s level=%s", patient_id, result["level"])
+        except Exception as _e:
+            log.warning("auto-alert creation failed: %s", _e)
+            result["alert_created"] = False
+    else:
+        result["alert_created"] = False
 
     return result

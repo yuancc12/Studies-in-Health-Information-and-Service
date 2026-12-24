@@ -252,3 +252,76 @@ def analyze_patient_signal(
     except Exception as exc:
         log.exception("analyze_patient_signal failed")
         raise HTTPException(500, detail=str(exc))
+
+
+@router.post("/batch-risk", status_code=200)
+def batch_risk_all(
+    user: dict = Depends(require_admin_or_above),
+):
+    """Score all active patients using age + diagnosis count; rest use medians."""
+    import sys, pathlib
+    sys.path.insert(0, str(pathlib.Path(__file__).parents[3] / "browser-agent-test"))
+    from risk_api import score as _score
+    from services import risk_service
+    from db import engine
+    from sqlalchemy import text as sql_text
+    from datetime import date
+
+    def _age(dob):
+        if not dob:
+            return 61  # median
+        try:
+            today = date.today()
+            d = dob if hasattr(dob, "year") else date.fromisoformat(str(dob))
+            age = today.year - d.year - ((today.month, today.day) < (d.month, d.day))
+            return max(18, min(95, int(age)))
+        except Exception:
+            return 61
+
+    # Fetch all active patients + their active/suspected diagnosis counts
+    with engine.connect() as conn:
+        rows = conn.execute(sql_text(
+            "SELECT p.patient_id, p.dob, "
+            "ISNULL((SELECT COUNT(*) FROM PatientDiagnosis d "
+            "  WHERE d.patient_id = p.patient_id "
+            "  AND d.dx_type IN ('active','suspected')), 0) AS n_chronic "
+            "FROM Patient p WHERE p.is_active = 1"
+        )).fetchall()
+
+    counts = {"high": 0, "medium": 0, "low": 0}
+    errors = 0
+    processed = 0
+    for r in rows:
+        try:
+            pid = r.patient_id
+            age = _age(r.dob)
+            n_chronic = min(int(r.n_chronic), 6)
+            vals = {
+                "AGEY1X": age, "N_CHRONIC": n_chronic,
+                "ERTOTY1": 0, "OBTOTVY1": 5, "RTHLTH1": 3, "TOTEXPY1": 4138.0,
+            }
+            result = _score(vals, sensitivity=0.80)
+            risk_service.save_patient_risk(
+                patient_id=pid,
+                risk_score=result["risk"],
+                tier=result["tier"],
+                sensitivity=0.80,
+                feature_values=vals,
+                drivers=result.get("drivers", []),
+                computed_by=user.get("user_id"),
+            )
+            counts[result["tier"]] += 1
+            processed += 1
+        except Exception as exc:
+            log.warning("batch_risk patient_id=%s error=%s", r.patient_id, exc)
+            errors += 1
+
+    log.info("batch_risk user_id=%s processed=%s high=%s medium=%s low=%s errors=%s",
+             user["user_id"], processed, counts["high"], counts["medium"], counts["low"], errors)
+    return {
+        "processed": processed,
+        "high": counts["high"],
+        "medium": counts["medium"],
+        "low": counts["low"],
+        "errors": errors,
+    }
