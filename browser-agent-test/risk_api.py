@@ -15,7 +15,8 @@ MODEL_CARD = json.loads((_DIR / "model_card.json").read_text(encoding="utf-8"))
 
 FEATURES = _BUNDLE["features"]
 _MEDIANS = _BUNDLE["medians"]
-_PIPE = _BUNDLE["pipeline"]
+_SCALER = _BUNDLE["scaler"]
+_MODEL = _BUNDLE["model"]
 _COEF = {f["name"]: f["coef_per_sd"] for f in MODEL_CARD["features"]}
 _LABEL = {f["name"]: f["label"] for f in MODEL_CARD["features"]}
 _THRESH = {t["target_sensitivity"]: t for t in MODEL_CARD["thresholds"]}
@@ -28,7 +29,7 @@ def _log_odds(p: float) -> float:
 
 
 def score_xai(values, sensitivity=0.80):
-    """Like score() but returns all 16 feature contributions for XAI visualization.
+    """Like score() but returns all feature contributions for XAI visualization.
 
     The contribution of feature i is:
         contrib_i = β_i × z_i   where z_i = (x_i − μ_i) / σ_i
@@ -46,8 +47,8 @@ def score_xai(values, sensitivity=0.80):
     X = pd.DataFrame([row])[FEATURES].astype(float)
     X = X.fillna(pd.Series(_MEDIANS))
 
-    sc = _PIPE.named_steps["standardscaler"]
-    lr = _PIPE.named_steps["logisticregression"]
+    sc = _SCALER
+    lr = _MODEL
     z = (X.to_numpy()[0] - sc.mean_) / sc.scale_
     contrib = {f: float(z[i] * _COEF[f]) for i, f in enumerate(FEATURES)}
 
@@ -81,14 +82,14 @@ def score(values, sensitivity=0.80, n_drivers=4):
     row = {f: values.get(f, _MEDIANS.get(f)) for f in FEATURES}
     X = pd.DataFrame([row])[FEATURES].astype(float)
     X = X.fillna(pd.Series(_MEDIANS))
-    risk = float(_PIPE.predict_proba(X)[0, 1])
+    risk = float(_MODEL.predict_proba(_SCALER.transform(X))[0, 1])
 
     t = _THRESH[sensitivity]
     hi = t["cutoff"]
     mid = _THRESH[0.50]["cutoff"]
     tier = "high" if risk >= hi else ("medium" if risk >= mid else "low")
 
-    sc = _PIPE.named_steps["standardscaler"]
+    sc = _SCALER
     z = (X.to_numpy()[0] - sc.mean_) / sc.scale_
     contrib = {f: float(z[i] * _COEF[f]) for i, f in enumerate(FEATURES)}
     drivers = sorted(contrib.items(), key=lambda kv: -kv[1])[:n_drivers]

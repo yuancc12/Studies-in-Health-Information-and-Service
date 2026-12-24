@@ -1,15 +1,15 @@
 {
-  "name": "chronic-disease 12-month hospitalisation risk",
-  "population": "adults with >=1 of: diabetes, hypertension, asthma, coronary heart disease, stroke, emphysema",
+  "name": "chronic-disease 12-month hospitalisation risk (6-feature)",
+  "population": "adults with >=1 chronic disease (diabetes, hypertension, asthma, CHD, stroke, emphysema)",
   "outcome": "any hospital admission in the following calendar year",
   "data_source": "MEPS Panel 27 Longitudinal PUF (HC-252), 2022-2023, AHRQ",
   "n_total": 3406,
-  "n_events": 134,
-  "event_rate": 0.1311,
+  "n_events": 445,
+  "event_rate": 0.1307,
   "model": "standardised logistic regression, class-weight balanced",
-  "cv_auc_mean": 0.7248676517303797,
-  "cv_auc_sd": 0.039394593790226536,
-  "holdout_auc": 0.751,
+  "cv_auc_mean": 0.7314,
+  "cv_auc_sd": 0.0507,
+  "holdout_auc": 0.758,
   "holdout_n": 1022,
   "holdout_events": 134,
   "features": [
@@ -17,134 +17,83 @@
       "name": "AGEY1X",
       "label": "年齡",
       "median": 61.0,
-      "coef_per_sd": 0.5207
-    },
-    {
-      "name": "SEX",
-      "label": "性別",
-      "median": 2.0,
-      "coef_per_sd": 0.1615
-    },
-    {
-      "name": "OBTOTVY1",
-      "label": "去年門診次數",
-      "median": 5.0,
-      "coef_per_sd": 0.0418
+      "coef_per_sd": 0.5376
     },
     {
       "name": "ERTOTY1",
-      "label": "去年急診次數",
+      "label": "急診次數",
       "median": 0.0,
-      "coef_per_sd": 0.3542
-    },
-    {
-      "name": "RXTOTY1",
-      "label": "去年處方數量",
-      "median": 12.0,
-      "coef_per_sd": 0.0534
-    },
-    {
-      "name": "INSCOVY1",
-      "label": "保險類型",
-      "median": 1.0,
-      "coef_per_sd": 0.1232
-    },
-    {
-      "name": "POVCATY1",
-      "label": "收入分類",
-      "median": 4.0,
-      "coef_per_sd": -0.0389
-    },
-    {
-      "name": "RTHLTH1",
-      "label": "自評健康",
-      "median": 3.0,
-      "coef_per_sd": 0.156
-    },
-    {
-      "name": "TOTEXPY1",
-      "label": "去年醫療總支出",
-      "median": 4137.5,
-      "coef_per_sd": 0.1929
+      "coef_per_sd": 0.3933
     },
     {
       "name": "N_CHRONIC",
       "label": "慢性病數量",
       "median": 1.0,
-      "coef_per_sd": -0.0176
+      "coef_per_sd": 0.2234
     },
     {
-      "name": "DIABDXY1",
-      "label": "糖尿病",
-      "median": 0.0,
-      "coef_per_sd": 0.0628
+      "name": "RTHLTH1",
+      "label": "自評健康",
+      "median": 3.0,
+      "coef_per_sd": 0.1682
     },
     {
-      "name": "HIBPDXY1",
-      "label": "高血壓",
-      "median": 1.0,
-      "coef_per_sd": 0.2063
+      "name": "TOTEXPY1",
+      "label": "醫療總支出",
+      "median": 4137.5,
+      "coef_per_sd": 0.1783
     },
     {
-      "name": "ASTHDXY1",
-      "label": "氣喘",
-      "median": 0.0,
-      "coef_per_sd": 0.152
-    },
-    {
-      "name": "CHDDXY1",
-      "label": "冠心病",
-      "median": 0.0,
-      "coef_per_sd": 0.098
-    },
-    {
-      "name": "STRKDXY1",
-      "label": "中風",
-      "median": 0.0,
-      "coef_per_sd": 0.076
-    },
-    {
-      "name": "EMPHDXY1",
-      "label": "肺氣腫",
-      "median": 0.0,
-      "coef_per_sd": 0.0194
+      "name": "OBTOTVY1",
+      "label": "門診次數",
+      "median": 5.0,
+      "coef_per_sd": 0.0576
     }
   ],
   "thresholds": [
     {
       "target_sensitivity": 0.9,
-      "cutoff": 0.3248,
-      "ppv": 0.1779,
-      "flagged_share": 0.6654,
+      "cutoff": 0.33520112432834137,
+      "ppv": 0.17715959004392387,
+      "flagged_share": 0.6682974559686888,
       "missed": 13
     },
     {
       "target_sensitivity": 0.8,
-      "cutoff": 0.3965,
-      "ppv": 0.203,
-      "flagged_share": 0.5205,
+      "cutoff": 0.4061034474794291,
+      "ppv": 0.20930232558139536,
+      "flagged_share": 0.5048923679060665,
       "missed": 26
     },
     {
       "target_sensitivity": 0.7,
-      "cutoff": 0.4617,
-      "ppv": 0.2338,
-      "flagged_share": 0.3933,
+      "cutoff": 0.477509327763986,
+      "ppv": 0.27011494252873564,
+      "flagged_share": 0.3405088062622309,
       "missed": 40
     },
     {
       "target_sensitivity": 0.5,
-      "cutoff": 0.5711,
-      "ppv": 0.319,
-      "flagged_share": 0.2055,
-      "missed": 67
+      "cutoff": 0.5497207431142763,
+      "ppv": 0.3169642857142857,
+      "flagged_share": 0.2191780821917808,
+      "missed": 63
     }
+  ],
+  "dropped_features": [
+    "INSCOVY1 (保險類型) — US-specific coding, negligible AUC impact (-0.0006)",
+    "POVCATY1 (收入分類) — US poverty level, negligible AUC impact (-0.0001)",
+    "TOTEXPY1 → kept as TOTEXPY1 — moderate impact (-0.0047)",
+    "SEX (性別) — removing improves AUC (+0.0025)",
+    "IPDISY1 (去年住院) — excluded: not available at intake",
+    "RXTOTY1 (處方數量) — marginal, forward selection step 9",
+    "Individual chronic flags (DIABDXY1,HIBPDXY1,etc.) — subsumed by N_CHRONIC"
   ],
   "limitations": [
     "self-reported survey data, not clinical records",
+    "TOTEXPY1 is in USD; Taiwan users should use approximate annual healthcare cost",
     "outcome is all-cause admission, not disease-specific",
-    "single panel, 2022-2023; subgroup estimates are noisy",
-    "not validated outside the United States",
+    "single panel 2022-2023; not validated outside the United States",
     "decision support only; not a substitute for clinical judgement"
   ]
 }

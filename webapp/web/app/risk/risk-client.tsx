@@ -61,32 +61,14 @@ type ViewMode = "clinician" | "patient";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const CHRONIC_KEYS = [
-  "DIABDXY1",
-  "HIBPDXY1",
-  "ASTHDXY1",
-  "CHDDXY1",
-  "STRKDXY1",
-  "EMPHDXY1",
-] as const;
-
-const SEX_OPTIONS = [
-  { v: 1, l: "男 (Male)" },
-  { v: 2, l: "女 (Female)" },
-];
-
-const INSCO_OPTIONS = [
-  { v: 1, l: "私人保險 (Any private)" },
-  { v: 2, l: "公共保險 (Public only)" },
-  { v: 3, l: "無保險 (Uninsured)" },
-];
-
-const POVCAT_OPTIONS = [
-  { v: 1, l: "貧窮 (≤100% FPL)" },
-  { v: 2, l: "接近貧窮 (100–125%)" },
-  { v: 3, l: "低收入 (125–200%)" },
-  { v: 4, l: "中等收入 (200–400%)" },
-  { v: 5, l: "高收入 (>400%)" },
+const N_CHRONIC_OPTIONS = [
+  { v: 0, l: "0 項" },
+  { v: 1, l: "1 項" },
+  { v: 2, l: "2 項" },
+  { v: 3, l: "3 項" },
+  { v: 4, l: "4 項" },
+  { v: 5, l: "5 項" },
+  { v: 6, l: "6 項（全部）" },
 ];
 
 const RTHLTH_OPTIONS = [
@@ -104,14 +86,6 @@ const SENSITIVITY_OPTIONS = [
   { v: 0.5, l: "50% 敏感度 — 高精確率" },
 ];
 
-const CHRONIC_LABELS: Record<string, string> = {
-  DIABDXY1: "糖尿病",
-  HIBPDXY1: "高血壓",
-  ASTHDXY1: "氣喘",
-  CHDDXY1: "冠心病",
-  STRKDXY1: "中風",
-  EMPHDXY1: "肺氣腫",
-};
 
 const TIER_LABEL_CLINICAL: Record<string, string> = {
   high: "高風險",
@@ -428,18 +402,14 @@ function buildRadarData(vals: Record<string, number>) {
   const util = Math.min(
     ((Math.min(vals.ERTOTY1 / 8, 1) +
       Math.min(vals.OBTOTVY1 / 20, 1) +
-      Math.min(vals.RXTOTY1 / 25, 1) +
-      Math.min(vals.TOTEXPY1 / 20000, 1)) / 4) * 100, 100,
+      Math.min(vals.TOTEXPY1 / 20000, 1)) / 3) * 100, 100,
   );
   const burden = Math.min(((vals.N_CHRONIC ?? 0) / 6) * 100, 100);
-  const inscoRisk = vals.INSCOVY1 === 3 ? 1 : vals.INSCOVY1 === 2 ? 0.5 : 0;
-  const socio = Math.min((((5 - vals.POVCATY1) / 4 + inscoRisk) / 2) * 100, 100);
   const demo = Math.min((vals.AGEY1X / 80) * 100, 100);
   const health = Math.min(((vals.RTHLTH1 - 1) / 4) * 100, 100);
   return [
     { axis: "就醫強度", value: Math.round(util) },
     { axis: "慢性病負擔", value: Math.round(burden) },
-    { axis: "社經因素", value: Math.round(socio) },
     { axis: "人口特徵", value: Math.round(demo) },
     { axis: "自評健康", value: Math.round(health) },
   ];
@@ -490,23 +460,12 @@ export function RiskClient({
     AGEY1X: "",
     OBTOTVY1: "",
     ERTOTY1: "0",
-    RXTOTY1: "",
     TOTEXPY1: "",
   });
   const [sel, setSel] = useState<Record<string, number>>({
-    SEX: 2,
-    INSCOVY1: 1,
-    POVCATY1: 4,
     RTHLTH1: 3,
   });
-  const [chronic, setChronic] = useState<Record<string, number>>({
-    DIABDXY1: 0,
-    HIBPDXY1: 1,
-    ASTHDXY1: 0,
-    CHDDXY1: 0,
-    STRKDXY1: 0,
-    EMPHDXY1: 0,
-  });
+  const [nChronic, setNChronic] = useState<number>(1);
   const [sensitivity, setSensitivity] = useState(0.8);
   const [viewMode, setViewMode] = useState<ViewMode>("clinician");
   const [result, setResult] = useState<ScoreResponse | null>(null);
@@ -535,14 +494,10 @@ export function RiskClient({
     const featureMedian = (name: string) =>
       mc!.features.find((f) => f.name === name)?.median ?? 0;
 
-    const vals: Record<string, number> = { ...sel, ...chronic };
+    const vals: Record<string, number> = { ...sel, N_CHRONIC: nChronic };
     for (const [k, v] of Object.entries(num)) {
       vals[k] = v === "" ? featureMedian(k) : Number(v);
     }
-    vals["N_CHRONIC"] = CHRONIC_KEYS.reduce(
-      (s, k) => s + (chronic[k] ?? 0),
-      0,
-    );
     return vals;
   }
 
@@ -562,9 +517,9 @@ export function RiskClient({
   }
 
   function handleReset() {
-    setNum({ AGEY1X: "", OBTOTVY1: "", ERTOTY1: "0", RXTOTY1: "", TOTEXPY1: "" });
-    setSel({ SEX: 2, INSCOVY1: 1, POVCATY1: 4, RTHLTH1: 3 });
-    setChronic({ DIABDXY1: 0, HIBPDXY1: 1, ASTHDXY1: 0, CHDDXY1: 0, STRKDXY1: 0, EMPHDXY1: 0 });
+    setNum({ AGEY1X: "", OBTOTVY1: "", ERTOTY1: "0", TOTEXPY1: "" });
+    setSel({ RTHLTH1: 3 });
+    setNChronic(1);
     setSensitivity(0.8);
     setResult(null);
     setError(null);
@@ -615,18 +570,18 @@ export function RiskClient({
                   className="input-base"
                 />
               </Field>
-              <Field label="性別">
-                <SelectInput
-                  value={sel.SEX}
-                  options={SEX_OPTIONS}
-                  onChange={(v) => setSel((p) => ({ ...p, SEX: v }))}
-                />
-              </Field>
               <Field label="自評健康狀況">
                 <SelectInput
                   value={sel.RTHLTH1}
                   options={RTHLTH_OPTIONS}
                   onChange={(v) => setSel((p) => ({ ...p, RTHLTH1: v }))}
+                />
+              </Field>
+              <Field label="慢性病數量（糖尿病、高血壓、氣喘、冠心病、中風、肺氣腫）">
+                <SelectInput
+                  value={nChronic}
+                  options={N_CHRONIC_OPTIONS}
+                  onChange={(v) => setNChronic(v)}
                 />
               </Field>
             </Section>
@@ -658,20 +613,7 @@ export function RiskClient({
                   className="input-base"
                 />
               </Field>
-              <Field label="處方藥數量">
-                <input
-                  type="number"
-                  min={0}
-                  max={200}
-                  placeholder={`中位數 ${mc.features.find((f) => f.name === "RXTOTY1")?.median ?? 12}`}
-                  value={num.RXTOTY1}
-                  onChange={(e) =>
-                    setNum((p) => ({ ...p, RXTOTY1: e.target.value }))
-                  }
-                  className="input-base"
-                />
-              </Field>
-              <Field label="醫療總支出（美元）">
+              <Field label="年度醫療總支出（概估，台幣萬元可換算）">
                 <input
                   type="number"
                   min={0}
@@ -683,49 +625,6 @@ export function RiskClient({
                   className="input-base"
                 />
               </Field>
-            </Section>
-
-            {/* Insurance & income */}
-            <Section title="保險與收入">
-              <Field label="保險類型">
-                <SelectInput
-                  value={sel.INSCOVY1}
-                  options={INSCO_OPTIONS}
-                  onChange={(v) => setSel((p) => ({ ...p, INSCOVY1: v }))}
-                />
-              </Field>
-              <Field label="收入分類（聯邦貧窮線）">
-                <SelectInput
-                  value={sel.POVCATY1}
-                  options={POVCAT_OPTIONS}
-                  onChange={(v) => setSel((p) => ({ ...p, POVCATY1: v }))}
-                />
-              </Field>
-            </Section>
-
-            {/* Chronic diagnoses */}
-            <Section title={`慢性病診斷（已選 ${computedVals.N_CHRONIC} 項）`}>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {CHRONIC_KEYS.map((k) => (
-                  <label
-                    key={k}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 text-sm transition-colors hover:bg-muted/40 has-[:checked]:border-navy-400 has-[:checked]:bg-navy-50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={chronic[k] === 1}
-                      onChange={(e) =>
-                        setChronic((p) => ({
-                          ...p,
-                          [k]: e.target.checked ? 1 : 0,
-                        }))
-                      }
-                      className="h-4 w-4 rounded border-gray-300 accent-navy-600"
-                    />
-                    <span>{CHRONIC_LABELS[k]}</span>
-                  </label>
-                ))}
-              </div>
             </Section>
 
             {/* Sensitivity */}
