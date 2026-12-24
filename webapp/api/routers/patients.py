@@ -148,7 +148,7 @@ def delete_patient(
 def assign_patient(
     patient_id: int,
     req: AssignRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(require_admin_or_above),
 ) -> dict:
     result = db_service.assign_patient(patient_id, req.user_id)
     if not result.get("ok"):

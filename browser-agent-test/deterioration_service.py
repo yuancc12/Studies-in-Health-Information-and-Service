@@ -42,20 +42,21 @@ def analyze_patient(patient_id: int) -> dict:
         "error": None,
     }
 
-    # 1. Fetch last 20 inbound messages (direction='in' or role='user')
+    # 1. Fetch last 20 inbound messages (role='user') via Conversation join
     try:
         with session_scope() as s:
             rows = s.execute(sql_text(
-                "SELECT TOP 20 content, text, direction, role, created_at "
-                "FROM dbo.Messages "
-                "WHERE patient_id = :pid AND (direction = 'in' OR role = 'user') "
-                "ORDER BY created_at DESC"
+                "SELECT TOP 20 m.content, m.role, m.created_at "
+                "FROM dbo.Message m "
+                "JOIN dbo.Conversation c ON m.conversation_id = c.conversation_id "
+                "WHERE c.patient_id = :pid AND m.role = 'user' "
+                "ORDER BY m.created_at DESC"
             ), {"pid": patient_id}).fetchall()
         messages = []
         last_msg_time = None
         for r in rows:
             d = dict(r._mapping)
-            text = (d.get("content") or d.get("text") or "").strip()
+            text = (d.get("content") or "").strip()
             if text:
                 messages.append(text)
             if last_msg_time is None and d.get("created_at"):
@@ -69,12 +70,12 @@ def analyze_patient(patient_id: int) -> dict:
         log.warning("fetch messages failed: %s", e)
         messages = []
 
-    # 2. Fetch recent 5 alerts
+    # 2. Fetch recent 5 alerts (Alert table: patient_id, severity, summary, rationale)
     try:
         with session_scope() as s:
             alert_rows = s.execute(sql_text(
-                "SELECT TOP 5 severity, title, body, status, created_at "
-                "FROM dbo.Alerts "
+                "SELECT TOP 5 severity, summary, rationale, status, created_at "
+                "FROM dbo.Alert "
                 "WHERE patient_id = :pid "
                 "ORDER BY created_at DESC"
             ), {"pid": patient_id}).fetchall()
@@ -121,7 +122,7 @@ def analyze_patient(patient_id: int) -> dict:
 
     msg_text = "\n".join(f"- {m}" for m in messages[:20])
     alert_text = "\n".join(
-        f"- [{a.get('severity','?')}] {a.get('title','')}：{a.get('body','')}"
+        f"- [{a.get('severity','?')}] {a.get('summary','')}：{a.get('rationale','')}"
         for a in alerts[:5]
     ) or "（無近期預警）"
     risk_text = f"{(risk_score*100):.1f}%（{risk_tier or '未評估'}）" if risk_score else "尚未評估"

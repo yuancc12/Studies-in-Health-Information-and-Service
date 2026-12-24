@@ -34,10 +34,3 @@ def db_health(user: dict[str, Any] = Depends(require_super_admin)) -> dict:
     ok, detail = check_connection()
     log.info("system.db_health user_id=%s ok=%s", user["user_id"], ok)
     return {"ok": ok, "detail": detail}
-
-
-@router.get("/users")
-def list_users(user: dict[str, Any] = Depends(require_super_admin)) -> dict:
-    """Admin UI — super_admin can list all user accounts."""
-    from services import users_service
-    return {"items": users_service.list_users()}
