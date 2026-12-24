@@ -84,10 +84,11 @@ def _require_patient_access(patient_id: int, user: dict[str, Any], request: Requ
 def list_patients(
     q: str = Query("", description="patient_no / name / phone search"),
     status: str = Query("all", pattern="^(all|active|inactive)$"),
+    tier: str = Query("", description="risk tier filter: high|medium|low|unassessed|empty=all"),
     user: dict[str, Any] = Depends(get_current_user),
 ) -> list[dict]:
     assigned = None if is_admin_or_above(user) else user["user_id"]
-    return db_service.list_patients(q=q, status=status, assigned_user_id=assigned)
+    return db_service.list_patients(q=q, status=status, assigned_user_id=assigned, tier=tier)
 
 
 @router.post("")

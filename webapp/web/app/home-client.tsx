@@ -219,16 +219,20 @@ export function HomeClient({ isSuperAdmin }: { isSuperAdmin: boolean }) {
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              { label: "高風險", count: riskSummary.high, color: "border-red-200 bg-red-50 text-red-700" },
-              { label: "中風險", count: riskSummary.medium, color: "border-amber-200 bg-amber-50 text-amber-700" },
-              { label: "低風險", count: riskSummary.low, color: "border-emerald-200 bg-emerald-50 text-emerald-700" },
-              { label: "未評估", count: riskSummary.unassessed, color: "border-gray-200 bg-gray-50 text-gray-500" },
-            ].map(({ label, count, color }) => (
-              <div key={label} className={`rounded-xl border px-4 py-3 ${color}`}>
+              { label: "高風險", count: riskSummary.high, color: "border-red-200 bg-red-50 text-red-700", tier: "high" },
+              { label: "中風險", count: riskSummary.medium, color: "border-amber-200 bg-amber-50 text-amber-700", tier: "medium" },
+              { label: "低風險", count: riskSummary.low, color: "border-emerald-200 bg-emerald-50 text-emerald-700", tier: "low" },
+              { label: "未評估", count: riskSummary.unassessed, color: "border-gray-200 bg-gray-50 text-gray-500", tier: "unassessed" },
+            ].map(({ label, count, color, tier }) => (
+              <a
+                key={label}
+                href={`/patients?tier=${tier}`}
+                className={`rounded-xl border px-4 py-3 transition-all hover:shadow-md hover:scale-105 cursor-pointer ${color}`}
+              >
                 <div className="text-xs font-semibold uppercase tracking-wider opacity-70">{label}</div>
                 <div className="mt-1 text-3xl font-extrabold tabular-nums">{count}</div>
-                <div className="mt-0.5 text-xs opacity-60">共 {riskSummary.total} 位在管</div>
-              </div>
+                <div className="mt-0.5 text-xs opacity-60">共 {riskSummary.total} 位在管 →</div>
+              </a>
             ))}
           </div>
           {isSuperAdmin && (

@@ -10,14 +10,21 @@ function normalizeStatus(v: string | undefined): StatusFilter {
   return v === "active" || v === "inactive" ? v : "all";
 }
 
+type TierFilter = "all" | "high" | "medium" | "low" | "unassessed";
+
+function normalizeTier(v: string | undefined): TierFilter {
+  return v === "high" || v === "medium" || v === "low" || v === "unassessed" ? v : "all";
+}
+
 export default async function PatientsPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ q?: string; status?: string }>;
+  searchParams?: Promise<{ q?: string; status?: string; tier?: string }>;
 }) {
   const sp = (await searchParams) ?? {};
   const q = (sp.q ?? "").trim();
   const status = normalizeStatus(sp.status);
+  const tier = normalizeTier(sp.tier);
 
   const user = await getSession();
   const canCreate = user ? user.role !== "staff" : false;
@@ -25,7 +32,9 @@ export default async function PatientsPage({
   const token = await getAuthToken();
   let patients: unknown[] = [];
   if (token) {
-    const qs = new URLSearchParams({ q, status }).toString();
+    const params: Record<string, string> = { q, status };
+    if (tier !== "all") params.tier = tier;
+    const qs = new URLSearchParams(params).toString();
     try {
       const res = await fetch(`${API_BASE_SERVER}/api/patients?${qs}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -62,6 +71,7 @@ export default async function PatientsPage({
         patients={patients as any}
         initialQ={q}
         initialStatus={status}
+        initialTier={tier}
         canCreate={canCreate}
       />
     </div>

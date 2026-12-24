@@ -19,6 +19,17 @@ import {
 } from "@/components/ui/table";
 
 type StatusFilter = "all" | "active" | "inactive";
+type TierFilter = "all" | "high" | "medium" | "low" | "unassessed";
+
+const TIER_LABEL: Record<string, string> = {
+  high: "高風險", medium: "中風險", low: "低風險", unassessed: "未評估",
+};
+const TIER_CLASS: Record<string, string> = {
+  high: "border-red-300 bg-red-50 text-red-700",
+  medium: "border-amber-300 bg-amber-50 text-amber-700",
+  low: "border-emerald-300 bg-emerald-50 text-emerald-700",
+  unassessed: "border-gray-200 bg-gray-50 text-gray-500",
+};
 
 interface Patient {
   patient_id: number;
@@ -33,35 +44,50 @@ interface Patient {
   created_at?: string | null;
   updated_at?: string | null;
   alert_count?: number | null;
+  risk_tier?: string | null;
 }
 
 export function PatientsClient({
   patients,
   initialQ,
   initialStatus,
+  initialTier = "all",
   canCreate,
 }: {
   patients: Patient[];
   initialQ: string;
   initialStatus: StatusFilter;
+  initialTier?: TierFilter;
   canCreate: boolean;
 }) {
   const router = useRouter();
   const [q, setQ] = useState(initialQ);
   const [status, setStatus] = useState<StatusFilter>(initialStatus);
+  const [tier, setTier] = useState<TierFilter>(initialTier);
   const [isPending, startTransition] = useTransition();
   const [createOpen, setCreateOpen] = useState(false);
 
-  function submitFilters(e: React.FormEvent) {
-    e.preventDefault();
+  function pushFilters(newQ: string, newStatus: StatusFilter, newTier: TierFilter) {
     const params = new URLSearchParams();
-    const trimmed = q.trim();
+    const trimmed = newQ.trim();
     if (trimmed) params.set("q", trimmed);
-    if (status !== "all") params.set("status", status);
+    if (newStatus !== "all") params.set("status", newStatus);
+    if (newTier !== "all") params.set("tier", newTier);
     const qs = params.toString();
     startTransition(() => {
       router.push(qs ? `/patients?${qs}` : "/patients");
     });
+  }
+
+  function submitFilters(e: React.FormEvent) {
+    e.preventDefault();
+    pushFilters(q, status, tier);
+  }
+
+  function selectTier(t: TierFilter) {
+    const next = tier === t ? "all" : t;
+    setTier(next);
+    pushFilters(q, status, next);
   }
 
   return (
@@ -104,15 +130,42 @@ export function PatientsClient({
         )}
       </div>
 
+      <div className="flex flex-wrap gap-2">
+        {(["high", "medium", "low", "unassessed"] as TierFilter[]).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => selectTier(t)}
+            className={`rounded-full border px-3 py-1 text-xs font-semibold transition-all ${
+              tier === t
+                ? TIER_CLASS[t] + " ring-2 ring-offset-1 ring-current"
+                : "border-gray-200 bg-white text-gray-500 hover:border-gray-300"
+            }`}
+          >
+            {TIER_LABEL[t]}
+          </button>
+        ))}
+        {tier !== "all" && (
+          <button
+            type="button"
+            onClick={() => selectTier("all")}
+            className="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs text-gray-400 hover:text-gray-600"
+          >
+            清除篩選
+          </button>
+        )}
+      </div>
+
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>共 {patients.length} 位病患</span>
-        {(initialQ || initialStatus !== "all") && (
+        {(initialQ || initialStatus !== "all" || initialTier !== "all") && (
           <span className="italic">
             篩選中
             {initialQ ? ` · 關鍵字「${initialQ}」` : ""}
             {initialStatus !== "all"
               ? ` · ${initialStatus === "active" ? "啟用" : "停用"}`
               : ""}
+            {initialTier !== "all" ? ` · ${TIER_LABEL[initialTier] ?? initialTier}` : ""}
           </span>
         )}
       </div>
@@ -136,13 +189,16 @@ export function PatientsClient({
               <TableHead>病歷號</TableHead>
               <TableHead>姓名</TableHead>
               <TableHead>電話</TableHead>
+              <TableHead>住院風險</TableHead>
               <TableHead>負責人</TableHead>
               <TableHead>狀態</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {patients.map((p) => (
+            {patients.map((p) => {
+              const rt = p.risk_tier ?? "unassessed";
+              return (
               <TableRow key={p.patient_id}>
                 <TableCell className="font-mono text-xs">
                   {p.patient_no}
@@ -157,6 +213,11 @@ export function PatientsClient({
                   ) : (
                     <span className="text-xs text-muted-foreground/70">—</span>
                   )}
+                </TableCell>
+                <TableCell>
+                  <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-semibold ${TIER_CLASS[rt] ?? TIER_CLASS.unassessed}`}>
+                    {TIER_LABEL[rt] ?? rt}
+                  </span>
                 </TableCell>
                 <TableCell>
                   {p.assigned_display_name ? (
@@ -183,7 +244,8 @@ export function PatientsClient({
                   </Link>
                 </TableCell>
               </TableRow>
-            ))}
+              );
+            })}
           </TableBody>
         </Table>
       )}

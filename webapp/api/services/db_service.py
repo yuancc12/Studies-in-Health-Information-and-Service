@@ -103,9 +103,11 @@ def list_patients(
     q: str = "",
     status: str = "all",
     assigned_user_id: int | None = None,
+    tier: str = "",
 ) -> list[dict]:
     """If `assigned_user_id` is given, only patients assigned to that user are
-    returned (used for staff role). Pass None for admin+ (see everything)."""
+    returned (used for staff role). Pass None for admin+ (see everything).
+    tier: "high"|"medium"|"low"|"unassessed"|"" (empty = all)."""
     with session_scope() as s:
         qs = s.query(Patient)
         if q.strip():
@@ -141,10 +143,28 @@ def list_patients(
             for r in assign_rows
         }
 
+        # Fetch latest risk tier per patient in one query
+        tier_rows = s.execute(text("""
+            SELECT prs.patient_id, prs.tier
+            FROM dbo.PatientRiskScore prs
+            WHERE prs.created_at = (
+                SELECT MAX(prs2.created_at)
+                FROM dbo.PatientRiskScore prs2
+                WHERE prs2.patient_id = prs.patient_id
+            )
+        """)).all()
+        tier_map: dict[int, str] = {
+            int(r._mapping["patient_id"]): str(r._mapping["tier"])
+            for r in tier_rows
+        }
+
         out: list[dict] = []
         for p in rows:
             owner = assign_map.get(p.patient_id, {"user_id": None, "display_name": None})
             if assigned_user_id is not None and owner["user_id"] != assigned_user_id:
+                continue
+            patient_tier = tier_map.get(p.patient_id, "unassessed")
+            if tier and tier != patient_tier:
                 continue
             out.append({
                 "patient_id": p.patient_id,
@@ -158,6 +178,7 @@ def list_patients(
                 "assigned_user_id": owner["user_id"],
                 "assigned_display_name": owner["display_name"],
                 "created_at": p.created_at.isoformat() if p.created_at else None,
+                "risk_tier": patient_tier,
             })
         return out
 
